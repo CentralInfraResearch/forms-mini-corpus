@@ -66,6 +66,10 @@ class Stacks(unittest.TestCase):
             self.assertRaises(FileExistsError, stacks.close, "fuzz-go", [], {"commit": "c"}, d)
         self.assertEqual(pipeline.verdict({"header": header, "chunks": []}, []), (True, ""))
 
+    def test_the_digest_side_of_an_operation_selects_it_too(self):
+        items = stacks.differential(["go:formsmini/go.CanonicalDigest"], False)
+        self.assertEqual({i["op"] for i in items}, {"canonical"})
+
     def test_the_evaluator_wants_every_item_exactly_once_and_successful(self):
         chunks = [[{"id": "a"}], [{"id": "b"}]]
         doc = {"header": {"item_count": 2, "items_digest": stacks.digest(chunks)}, "chunks": chunks}

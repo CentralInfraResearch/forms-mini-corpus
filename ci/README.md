@@ -1,0 +1,31 @@
+# pipeline
+
+```
+go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (affected objects)
+  -> one preprocessor per test kind -> weighted stack, closed by its header -> runners -> evaluator -> node
+  -> CI root (CIC_Relay pkg/cidag), recomputable with `cidag verify` without running anything
+```
+
+| Mode | Trigger | Base |
+|---|---|---|
+| full | started by hand | none |
+| commit | push to `feature/**` | previous commit |
+| pr | pull request into `main` (also fuzzes) | head of `main` |
+| nightly | schedule on `main` | last successful nightly |
+
+A run is full when no ancestor of the base has a successful run, or `.github` / `ci` changed. Changed `testdata` or manifests affect every object.
+
+Stacks: `unit-go`, `unit-rust`, `mutation-go`, `mutation-rust`, `differential`, `fuzz-go`, `fuzz-rust`. All preprocessors and the evaluator
+run every time; an empty stack is true. Heaviest items come first; the take mode is `single`, `fixed` (dealt, no coordination) or `batch`
+(claimed through create-only git refs, shrinking chunks). A runner claims ahead of its executors.
+
+Root: one node per stack (test definition digest, environment digest, true/false) and a `run` node with the commit. Object counts, runner
+counts and selection are not part of it. The root shows that the data is consistent, **not** that anything ran: it is not signed yet.
+
+Components at pinned commits (`.github/actions/components`): graph extractors and `merkle.py` from cic-primitive-forms; the mutation
+executors and `cidag` from CIC_Relay.
+
+Not there yet: leases and reclaim (a dead runner makes its node false), measured weights (they are estimates), reuse of earlier results
+as objects (a diff run trusts the base's successful run), signing of the root.
+
+Manual start needs the workflow on the default branch; until then a first push to a feature branch runs full.

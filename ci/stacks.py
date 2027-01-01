@@ -16,8 +16,9 @@ TARGET_SECONDS = 60
 GO_SECONDS_PER_MUTANT, RUST_SECONDS_PER_MUTANT = 0.3, 1.5   # estimates; no measured history yet
 FUZZ_SECONDS = 30
 DIFF_BATCHES, DIFF_BATCH_SIZE = 8, 500
-DIFF_OPS = {
-    "canonical": ("go:formsmini/go.CanonicalBytes", "rust:lib/canonical/canonical_bytes()."),
+DIFF_OPS = {   # every library object the two dumpers call for an operation
+    "canonical": ("go:formsmini/go.CanonicalBytes", "go:formsmini/go.CanonicalDigest",
+                  "rust:lib/canonical/canonical_bytes().", "rust:lib/canonical/canonical_digest()."),
     "numeric": ("go:formsmini/go.NumericProfileToken", "rust:lib/numeric_profile/numeric_profile_token()."),
 }
 STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust")

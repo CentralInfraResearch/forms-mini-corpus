@@ -85,9 +85,10 @@ def fixed(changed_files, everything, full, mode):
     nightly = mode == "nightly"
     fuzzing = everything or nightly or mode == "pr"
     seconds = stacks.NIGHTLY_FUZZ_SECONDS if nightly else stacks.FUZZ_SECONDS
+    shards = stacks.NIGHTLY_FUZZ_SHARDS if nightly else 1
     return {"differential": [i for i in stacks.differential((), True) if i["op"] in ops],
-            "fuzz-go": stacks.fuzz("go", (), True, seconds) if fuzzing else [],
-            "fuzz-rust": stacks.fuzz("rust", (), True, seconds) if fuzzing else [],
+            "fuzz-go": stacks.fuzz("go", (), True, seconds, shards) if fuzzing else [],
+            "fuzz-rust": stacks.fuzz("rust", (), True, seconds, shards) if fuzzing else [],
             "faults": stacks.faults(full or nightly),
             "lint": quality.lint(),
             "coverage": quality.coverage(),

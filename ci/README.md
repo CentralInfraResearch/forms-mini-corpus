@@ -105,6 +105,6 @@ A pull request or nightly run narrows only with extractors that pass the probes 
 ## Nightly
 
 A nightly narrows the tests to the change since the last successful nightly, and runs the slow checks whole: every seeded defect and
-fault case, every fuzz target for ten minutes with the corpus kept between nights, fresh advisory databases, and a second mutation
+fault case, every fuzz target for ten minutes (two shards of five) with the corpus kept between nights, fresh advisory databases, and a second mutation
 engine (`go-mutesting`, stack `mutesting`) whose survivors fail the run unless listed in `ci/equivalent-mutants.json` with a reason.
 By hand: `gh workflow run pipeline.yml -f mode=nightly`.

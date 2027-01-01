@@ -149,6 +149,14 @@ class Queue(unittest.TestCase):
         self.assertEqual(pipeline.depth("batch", 4), 8)
 
 
+class Shards(unittest.TestCase):
+    def test_shards_split_the_time_of_a_target(self):
+        whole, split = stacks.fuzz("go", (), True, 600), stacks.fuzz("go", (), True, 600, 2)
+        self.assertEqual(len(split), 2 * len(whole))
+        self.assertEqual(len({i["id"] for i in split}), len(split))
+        self.assertEqual(sum(i["seconds"] for i in split), sum(i["seconds"] for i in whole))
+
+
 class SecondEngine(unittest.TestCase):
     def report(self, escaped, total=3, errors=0):
         return {"stats": {"totalMutantsCount": total, "errorCount": errors},

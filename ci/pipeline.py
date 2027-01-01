@@ -109,7 +109,8 @@ def plan(a):
     # a commit run fuzzes what the change reaches; the others fuzz everything or nothing
     nightly = a.mode == "nightly"   # the slow checks run whole there, whatever changed
     fuzzed = (hit, everything) if a.mode == "commit" else ((), full or a.fuzz or nightly,
-                                                           stacks.NIGHTLY_FUZZ_SECONDS if nightly else stacks.FUZZ_SECONDS)
+                                                           stacks.NIGHTLY_FUZZ_SECONDS if nightly else stacks.FUZZ_SECONDS,
+                                                           stacks.NIGHTLY_FUZZ_SHARDS if nightly else 1)
 
     os.makedirs(a.out, exist_ok=True)
     meta = {"commit": head, "base": base or "", "mode": "full" if full else a.mode, "reason": reason or "",

@@ -37,6 +37,13 @@ class Planner(unittest.TestCase):
         self.assertEqual(planner.affected(head, self.base), ["b"])
 
 
+class Outside(unittest.TestCase):
+    def test_only_graph_sources_documents_and_known_paths_are_covered(self):
+        covered = ["go/a.go", "rust/src/a.rs", "rust/tests/a.rs", "README.md", "LICENSE", "testdata/p5/x.tsv", "go.mod"]
+        foreign = ["extract.py", "go.sum", "go/fuzz_test.go", "rust/build.rs", "rust/examples/diffdump.rs", "rust/fuzz/Cargo.toml"]
+        self.assertEqual(planner.outside(covered + foreign, ("testdata", "go.mod")), sorted(foreign))
+
+
 class NameEdges(unittest.TestCase):
     def test_a_call_inside_a_macro_gets_an_edge(self):
         with tempfile.TemporaryDirectory() as d:
@@ -75,6 +82,20 @@ class Stacks(unittest.TestCase):
         for ident in ("rust:tests/t::test/t/probe().", "rust:tests/t::probe()."):
             item = stacks.unit("rust", {ident: {"lang": "rust", "test": True, "entry": True}}, [ident])[0]
             self.assertEqual((item["target"], item["test"]), ("t", "probe"), ident)
+
+    def test_a_unit_test_inside_the_library(self):
+        ident = "rust:canonical/tests/probe()."
+        item = stacks.unit("rust", {ident: {"lang": "rust", "test": True, "entry": True}}, [ident])[0]
+        self.assertEqual((item["target"], item["test"]), (None, "canonical::tests::probe"))
+
+    def test_a_mutant_in_no_object_runs_when_everything_is_affected(self):
+        objects = {"go:a": {"file": "go/a.go", "line": 10, "end_line": 20, "test": False}}
+        mutants = [("in", "go/a.go", 12), ("outside", "go/a.go", 99)]
+        scheduled = lambda hit, files, everything: sorted(
+            m for i in stacks.mutation("go", mutants, objects, hit, files, everything) for m in i["mutants"])
+        self.assertEqual(scheduled(["go:a"], set(), True), ["in", "outside"])
+        self.assertEqual(scheduled(["go:a"], set(), False), ["in"])
+        self.assertEqual(scheduled([], {"go/a.go"}, False), ["outside"])
 
     def test_the_digest_side_of_an_operation_selects_it_too(self):
         items = stacks.differential(["go:formsmini/go.CanonicalDigest"], False)

@@ -52,6 +52,12 @@ def plan(a):
     reason = {"full": "manual full run", "release": "release"}.get(a.mode) or (None if base else "no ancestor with a successful root")
     if base and tree_digest(base, CI_PATHS) != tree_digest(head, CI_PATHS):
         reason = "the CI itself changed"
+    changed_files = set()
+    if base and reason is None:
+        changed_files = set(run("git", "diff", "--name-only", "--no-renames", base, head, cwd=ROOT).splitlines())
+        foreign = planner.outside(changed_files, DATA_PATHS + MANIFESTS)
+        if foreign:
+            reason = "outside the graph: " + ", ".join(foreign[:3])
     full = reason is not None
     changed_env = bool(base) and any(tree_digest(base, p) != tree_digest(head, p) for p in (DATA_PATHS, MANIFESTS))
 
@@ -68,7 +74,6 @@ def plan(a):
                 run("git", "worktree", "remove", "--force", tree, cwd=ROOT)
     everything = full or changed_env
     hit = planner.affected(head_graph, base_graph, everything)
-    changed_files = set() if everything else set(run("git", "diff", "--name-only", base, head, cwd=ROOT).split())
     fuzzing = full or a.fuzz
 
     os.makedirs(a.out, exist_ok=True)
@@ -77,8 +82,8 @@ def plan(a):
     builders = {
         "unit-go": lambda: stacks.unit("go", head_graph, hit),
         "unit-rust": lambda: stacks.unit("rust", head_graph, hit),
-        "mutation-go": lambda: stacks.mutation("go", stacks.catalogue("go", ROOT), head_graph, hit, changed_files),
-        "mutation-rust": lambda: stacks.mutation("rust", stacks.catalogue("rust", ROOT), head_graph, hit, changed_files),
+        "mutation-go": lambda: stacks.mutation("go", stacks.catalogue("go", ROOT), head_graph, hit, changed_files, everything),
+        "mutation-rust": lambda: stacks.mutation("rust", stacks.catalogue("rust", ROOT), head_graph, hit, changed_files, everything),
         "differential": lambda: stacks.differential(hit, everything),
         "fuzz-go": lambda: stacks.fuzz("go", fuzzing),
         "fuzz-rust": lambda: stacks.fuzz("rust", fuzzing),
@@ -202,7 +207,8 @@ class Executor:
         if self.stack == "unit-go":
             return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], "./go"], want="--- PASS: %s" % item["test"])
         if self.stack == "unit-rust":
-            return check(["cargo", "test", "--locked", "--test", item["target"], "--", "--exact", item["test"]], cwd=rust, want="1 passed")
+            target = ["--test", item["target"]] if item["target"] else ["--lib"]
+            return check(["cargo", "test", "--locked", *target, "--", "--exact", item["test"]], cwd=rust, want="1 passed")
         if self.stack == "differential":
             text = "".join(x + "\n" for x in inputs(item["op"], item["batch"], item["count"]))
             out = [subprocess.run([binary, item["op"]], input=text, capture_output=True, text=True, check=True).stdout.split("\n")[:-1]

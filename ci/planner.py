@@ -79,6 +79,20 @@ def graph(tree):
     return out
 
 
+def outside(files, known=()):
+    """The changed files the Planner cannot reason about: neither a source of the graph, nor a document, nor in `known`.
+    A fuzz target counts as outside: a diff run would not fuzz it.
+    """
+    def covered(f):
+        if f == "go/fuzz_test.go":
+            return False
+        if (f.startswith("go/") and f.endswith(".go")) or (f.startswith(("rust/src/", "rust/tests/")) and f.endswith(".rs")):
+            return True
+        return f.endswith(".md") or f in ("LICENSE", "SOURCE") or any(f == k or f.startswith(k + "/") for k in known)
+
+    return sorted(f for f in files if not covered(f))
+
+
 def reach(objects, start):
     """Every object reachable from `start` along the dependencies."""
     todo, seen = list(start), set()

@@ -82,8 +82,13 @@ def unit(lang, objects, hit):
             if name.startswith("Test"):
                 items.append({"id": i, "weight": 1, "test": name})
         else:
-            target = i.split("tests/", 1)[1].split("::", 1)[0]
-            items.append({"id": i, "weight": 1, "target": target, "test": i.split("::", 1)[1].rsplit("/", 1)[-1].removesuffix("().")})
+            path = i.removeprefix("rust:").removesuffix("().")
+            if path.startswith("tests/"):   # an integration test: its file is a crate of its own
+                target, path = path.removeprefix("tests/").split("::", 1)
+                path = path.removeprefix("test/%s/" % target)
+            else:                           # a unit test of the library
+                target = None
+            items.append({"id": i, "weight": 1, "target": target, "test": path.replace("/", "::")})
     return items
 
 
@@ -100,16 +105,16 @@ def catalogue(lang, tree):
     return [(oqr.mutant_id(m), "rust/" + m["file"], m["span"]["start"]["line"]) for m in rows]
 
 
-def mutation(lang, mutants, objects, hit, changed_files):
+def mutation(lang, mutants, objects, hit, changed_files, everything):
     """One item per affected object that has mutants: the innermost object that holds the mutant's line. A mutant in no object runs
-    when its file changed."""
+    when its file changed, and always when every object is affected."""
     seconds = GO_SECONDS_PER_MUTANT if lang == "go" else RUST_SECONDS_PER_MUTANT
     groups, hit = {}, set(hit)
     for ident, file, line in mutants:
         holders = [(o["end_line"] - o["line"], i) for i, o in objects.items()
                    if o["file"] == file and o["line"] is not None and o["line"] <= line <= o["end_line"] and not o["test"]]
         owner = min(holders)[1] if holders else "file:" + file
-        if owner in hit or (not holders and file in changed_files):
+        if everything or owner in hit or (not holders and file in changed_files):
             groups.setdefault(owner, []).append(ident)
     return [{"id": k, "weight": len(v) * seconds, "mutants": sorted(v)} for k, v in groups.items()]
 

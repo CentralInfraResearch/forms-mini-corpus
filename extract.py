@@ -100,7 +100,5 @@ sha2 = "0.10"
 
 [dev-dependencies]
 serde_json = "1"
-
-[workspace]
 ''')
 put("SOURCE", f"cic-primitive-forms {git('rev-parse', rev).strip()}\n")

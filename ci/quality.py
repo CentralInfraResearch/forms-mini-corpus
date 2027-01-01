@@ -77,7 +77,7 @@ def run_lint(item, root):
 
 def run_supply(item, root):
     cmd = (["govulncheck", "./..."] if item["tool"] == "govulncheck" else
-           ["cargo", "deny", "--manifest-path", "rust/Cargo.toml", "check", "--config", os.path.join(HERE, "ci", "deny.toml"),
+           ["cargo", "deny", "--manifest-path", "rust/Cargo.toml", "--config", os.path.join(HERE, "ci", "deny.toml"), "check",
             "advisories", "bans", "sources"])
     code, out = command(cmd, root)
     return code == 0, "" if code == 0 else out[-2000:]

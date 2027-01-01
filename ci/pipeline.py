@@ -322,6 +322,22 @@ class Executor:
         return not bad, how if not bad else "%s, not killed: %s" % (how, bad)
 
 
+def prepare(stack, tmp, items):
+    """The executor of a stack. One that cannot be prepared (the tree does not pass unmutated) fails every item with the reason,
+    so that the evaluator can say it.
+    """
+    try:
+        return Executor(stack, tmp, items)
+    except Exception as exc:
+        reason = "prepare failed: %r" % exc
+
+        def failing(item):
+            return False, reason
+
+        failing.slots = 1
+        return failing
+
+
 def runner(a):
     """Claim ahead of the work: the local queue is refilled while earlier items still run."""
     with open(os.path.join(a.stacks, a.stack + ".json"), encoding="utf-8") as f:
@@ -331,7 +347,7 @@ def runner(a):
         raise SystemExit("the stack does not match its header")
     claims = Claims(a.remote, a.namespace, os.environ.pop("QUEUE_TOKEN", None))
     tmp = tempfile.mkdtemp()
-    execute = Executor(a.stack, tmp, [i for part in chunks for i in part])
+    execute = prepare(a.stack, tmp, [i for part in chunks for i in part])
 
     def taken():
         for n, part in enumerate(chunks):

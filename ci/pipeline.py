@@ -36,13 +36,16 @@ def tree_digest(commit, paths):
     return stacks.digest(run("git", "ls-tree", "-r", commit, "--", *paths, cwd=ROOT))
 
 
-def find_base(candidate, repo):
-    """The nearest first-parent ancestor of `candidate` (itself included) with a successful pipeline run, else None."""
+def find_base(candidate, repo, workflows=("pipeline.yml",)):
+    """The nearest first-parent ancestor of `candidate` (itself included) with a successful run of one of `workflows`, else None.
+    Only pipeline.yml is evidence; a commit run may build on an earlier commit run too.
+    """
     for sha in run("git", "rev-list", "--first-parent", "-n", "30", candidate, cwd=ROOT).split():
-        p = subprocess.run(["gh", "api", "repos/%s/actions/workflows/pipeline.yml/runs?head_sha=%s&status=success" % (repo, sha),
-                            "--jq", ".total_count"], capture_output=True, text=True)
-        if p.returncode == 0 and int(p.stdout.strip() or 0) > 0:
-            return sha
+        for workflow in workflows:
+            p = subprocess.run(["gh", "api", "repos/%s/actions/workflows/%s/runs?head_sha=%s&status=success" % (repo, workflow, sha),
+                                "--jq", ".total_count"], capture_output=True, text=True)
+            if p.returncode == 0 and int(p.stdout.strip() or 0) > 0:
+                return sha
     return None
 
 
@@ -59,7 +62,8 @@ def plan(a):
     head = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
     base = None
     if a.mode not in ("full", "release"):
-        base = a.base if a.base_is_final else (find_base(a.base, a.repo) if a.base else None)
+        workflows = ("pipeline.yml", "commit.yml") if a.mode == "commit" else ("pipeline.yml",)
+        base = a.base if a.base_is_final else (find_base(a.base, a.repo, workflows) if a.base else None)
     reason = {"full": "manual full run", "release": "release"}.get(a.mode) or (None if base else "no ancestor with a successful root")
     if base and tree_digest(base, CI_PATHS) != tree_digest(head, CI_PATHS):
         reason = "the CI itself changed"
@@ -85,7 +89,8 @@ def plan(a):
                 run("git", "worktree", "remove", "--force", tree, cwd=ROOT)
     everything = full or changed_env
     hit = planner.affected(head_graph, base_graph, everything)
-    fuzzing = full or a.fuzz
+    # a commit run fuzzes what the change reaches; the others fuzz everything or nothing
+    fuzzed = (hit, everything) if a.mode == "commit" else ((), full or a.fuzz)
 
     os.makedirs(a.out, exist_ok=True)
     meta = {"commit": head, "base": base or "", "mode": "full" if full else a.mode, "reason": reason or "",
@@ -97,9 +102,9 @@ def plan(a):
         "mutation-go": lambda: stacks.mutation("go", stacks.catalogue("go", ROOT), head_graph, hit, changed_files, everything),
         "mutation-rust": lambda: stacks.mutation("rust", stacks.catalogue("rust", ROOT), head_graph, hit, changed_files, everything),
         "differential": lambda: stacks.differential(hit, everything),
-        "fuzz-go": lambda: stacks.fuzz("go", fuzzing),
-        "fuzz-rust": lambda: stacks.fuzz("rust", fuzzing),
-        "faults": lambda: stacks.faults(full),
+        "fuzz-go": lambda: stacks.fuzz("go", *fuzzed),
+        "fuzz-rust": lambda: stacks.fuzz("rust", *fuzzed),
+        "faults": lambda: stacks.faults(full and a.mode != "commit"),   # the pipeline's own tests are the gate's business
     }
     known = read_weights(a.weights)
     with open(os.path.join(a.out, "known-weights.json"), "w", encoding="utf-8") as f:
@@ -108,7 +113,8 @@ def plan(a):
     print("### Plan: %s (%s), %d of %d objects affected, base %s" % (meta["mode"], meta["reason"] or "diff", len(hit), len(head_graph), base or "-"))
     print("\n| stack | items | measured | weight | runners | take |\n|---|---|---|---|---|---|")
     for name in stacks.STACKS:
-        h = stacks.close(name, builders[name](), meta, a.out, known, a.static)
+        items = [] if name in a.skip else builders[name]()
+        h = stacks.close(name, items, meta, a.out, known, a.static)
         print("| %s | %d | %d | %s | %d | %s |" % (name, h["item_count"], h["measured_weights"], h["total_weight"], h["runners"], h["take_mode"]))
         kind, _, lang = name.partition("-")
         matrix[kind] += [{"stack": name, "name": (lang or ("cases" if kind == "faults" else "go-rust")) + (" %d" % (r + 1) if h["runners"] > 1 else ""),
@@ -265,7 +271,7 @@ class Executor:
     def _answer(self):
         line = self.session.stdout.readline()
         if not line:
-            raise RuntimeError("the mutation executor ended without an answer")
+            raise RuntimeError("the mutation executor ended without an answer (do the tests pass unmutated?)")
         return json.loads(line)
 
     def _mutate_go(self, item):
@@ -316,7 +322,8 @@ class Executor:
         if answer.get("error"):
             return False, answer["error"]
         got = {v["id"]: v["status"] for v in answer["mutants"]}
-        bad = {i[:12]: got.get(i, "MISSING") for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
+        bad = {"%s %s" % (item["where"].get(i, "?"), i[:12]): got.get(i, "MISSING")
+               for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
         how = "%d mutants, %s selected tests, %d widened" % (
             len(item["mutants"]), len(item["tests"]) or "no", sum(bool(v.get("widened")) for v in answer["mutants"]))
         return not bad, how if not bad else "%s, not killed: %s" % (how, bad)
@@ -364,7 +371,7 @@ def runner(a):
         except Exception as exc:   # a broken item is a failed item, never a missing one
             ok, detail = False, repr(exc)
         print("%s %s %.1fs %s" % ("ok  " if ok else "FAIL", item["id"], time.time() - start, detail), flush=True)
-        return {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner}
+        return {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner, "detail": detail[-2000:]}
 
     source, running, results, more = taken(), set(), [], True
     with cf.ThreadPoolExecutor(execute.slots) as pool:
@@ -480,6 +487,7 @@ def main():
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     p.add_argument("--fuzz", action="store_true", help="fuzz although the run is not full (pull request into main)")
     p.add_argument("--weights", default="", help="measured weights of earlier runs, if any")
+    p.add_argument("--skip", default=[], type=lambda s: s.split(","), help="stacks left empty (a local run without their tool)")
     p.add_argument("--static", action="store_true", help="deal the chunks to the runners: they get no token to claim with")
     p.add_argument("--out", required=True)
     r = sub.add_parser("run")

@@ -43,11 +43,19 @@ fn canonical_vectors() {
 #[test]
 fn canonical_refusals() {
     let one = || Node::new(Value::Int(1));
-    let float = Node::new(Value::Seq(vec![Node::new(Value::Unsupported("1.5".into()))]));
-    assert_eq!(canonical_bytes(&float).unwrap_err().reason, CANONICAL_UNSUPPORTED_VALUE);
+    let float = Node::new(Value::Seq(vec![Node::new(Value::Unsupported(
+        "1.5".into(),
+    ))]));
+    assert_eq!(
+        canonical_bytes(&float).unwrap_err().reason,
+        CANONICAL_UNSUPPORTED_VALUE
+    );
     let dup = Node::map(vec![("a", one()), ("b", one()), ("a", one())]);
     let err = canonical_bytes(&dup).unwrap_err();
-    assert_eq!(err.to_string(), format!("no canonical bytes: {CANONICAL_DUPLICATE_KEY}"));
+    assert_eq!(
+        err.to_string(),
+        format!("no canonical bytes: {CANONICAL_DUPLICATE_KEY}")
+    );
 }
 
 #[test]

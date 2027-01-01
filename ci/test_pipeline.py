@@ -1,6 +1,7 @@
 """The decisions of the Planner, the stacks and the evaluator, without any toolchain."""
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -61,6 +62,30 @@ class Outside(unittest.TestCase):
         covered = ["go/a.go", "rust/src/a.rs", "rust/tests/a.rs", "README.md", "LICENSE", "testdata/p5/x.tsv", "go.mod"]
         foreign = ["extract.py", "go.sum", "go/fuzz_test.go", "rust/build.rs", "rust/examples/diffdump.rs", "rust/fuzz/Cargo.toml"]
         self.assertEqual(planner.outside(covered + foreign, ("testdata", "go.mod")), sorted(foreign))
+
+
+class Gate(unittest.TestCase):
+    def jobs(self):
+        with open(os.path.join(pipeline.HERE, ".github", "workflows", "gate.yml"), encoding="utf-8") as f:
+            head, body = f.read().split("\njobs:\n")
+        parts = re.split(r"^  ([a-z]+):\n", body, flags=re.M)
+        return head, dict(zip(parts[1::2], parts[2::2]))
+
+    def test_no_job_of_the_gate_can_write_or_cache(self):
+        head, jobs = self.jobs()
+        for text in (head, *jobs.values()):
+            for line in text.splitlines():
+                if re.search(r":\s*write(-all)?\b", line):
+                    self.assertEqual(line.strip(), "permission-checks: write")
+            self.assertNotIn("actions/cache", text)
+
+    def test_the_app_key_is_only_where_no_code_of_the_pull_request_is(self):
+        _, jobs = self.jobs()
+        keyed = [name for name, text in jobs.items() if "secrets." in text]
+        self.assertEqual(sorted(keyed), ["check", "conclude"])
+        for name in keyed:
+            self.assertIn("environment: gate", jobs[name])
+            self.assertNotIn("actions/checkout", jobs[name])
 
 
 class NameEdges(unittest.TestCase):

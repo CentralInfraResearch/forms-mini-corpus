@@ -1,0 +1,179 @@
+name: gate
+# The required check of a pull request into main. The workflow and ci/ come from main (pull_request_target): the pull request cannot
+# rewrite what judges it. Its commit is checked out apart (subject/) and is only tested. No job has a write token.
+on:
+  pull_request_target:
+    branches: ["main"]
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  GO_VERSION: "1.26.12"
+  GO_MUTANTS: github.com/P4suta/go-mutants/cmd/go-mutants@v0.0.0-20261021125843-e9c9682eed15
+  RUST_TOOLCHAIN: "1.99.1"
+  FUZZ_NIGHTLY: nightly-2026-10-17
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  SUBJECT_SHA: ${{ github.event.pull_request.head.sha }}
+jobs:
+  candidate:
+    name: candidate CI self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: python3 ci/test_pipeline.py
+
+  plan:
+    name: plan (planner and stack preprocessors)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      unit: ${{ steps.plan.outputs.unit }}
+      mutation: ${{ steps.plan.outputs.mutation }}
+      differential: ${{ steps.plan.outputs.differential }}
+      fuzz: ${{ steps.plan.outputs.fuzz }}
+      faults: ${{ steps.plan.outputs.faults }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: subject
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/components
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Rust toolchain with rust-analyzer
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rust-analyzer
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Graph extractors (cic-primitive-forms) and go-mutants
+        run: |
+          for x in typeddeps scipdeps; do (cd "$FORMS/tools/proof-plan/extractor/$x" && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/$x" .); done
+          GOBIN="$RUNNER_TEMP/bin" go install "$GO_MUTANTS"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "TYPEDDEPS=$RUNNER_TEMP/bin/typeddeps" >> "$GITHUB_ENV"
+          echo "SCIPDEPS=$RUNNER_TEMP/bin/scipdeps" >> "$GITHUB_ENV"
+          echo "RUST_ANALYZER=$(rustup which --toolchain "$RUST_TOOLCHAIN" rust-analyzer)" >> "$GITHUB_ENV"
+      - name: Decision rules, self-test
+        run: python3 ci/test_pipeline.py
+      - name: Measured weights of earlier runs
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
+        with:
+          path: ${{ runner.temp }}/weights/weights.json
+          key: weights-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: weights-
+      - name: Planner, then the preprocessor of every stack
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          export SUBJECT="$GITHUB_WORKSPACE/subject"
+          rustup run "$RUST_TOOLCHAIN" python3 ci/pipeline.py plan --mode pr --base "$PR_BASE" --fuzz --static --weights "$RUNNER_TEMP/weights/weights.json" --out "$RUNNER_TEMP/stacks" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: stacks
+          path: ${{ runner.temp }}/stacks/
+          if-no-files-found: error
+
+  unit:
+    needs: plan
+    if: ${{ needs.plan.outputs.unit != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ github.event.pull_request.head.sha }}
+      matrix: ${{ needs.plan.outputs.unit }}
+
+  mutation:
+    needs: plan
+    if: ${{ needs.plan.outputs.mutation != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ github.event.pull_request.head.sha }}
+      matrix: ${{ needs.plan.outputs.mutation }}
+
+  differential:
+    needs: plan
+    if: ${{ needs.plan.outputs.differential != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ github.event.pull_request.head.sha }}
+      matrix: ${{ needs.plan.outputs.differential }}
+
+  fuzz:
+    needs: plan
+    if: ${{ needs.plan.outputs.fuzz != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ github.event.pull_request.head.sha }}
+      matrix: ${{ needs.plan.outputs.fuzz }}
+
+  faults:
+    needs: plan
+    if: ${{ needs.plan.outputs.faults != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ github.event.pull_request.head.sha }}
+      matrix: ${{ needs.plan.outputs.faults }}
+
+  root:
+    name: gate
+    needs: [candidate, plan, unit, mutation, differential, fuzz, faults]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Every job before this one succeeded, or had nothing to do
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped") and .plan.result == "success"'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: subject
+          persist-credentials: false
+      - uses: ./.github/actions/components
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Tool, cidag (CIC_Relay)
+        run: |
+          (cd "$RELAY" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/cidag" ./tools/cidag)
+          echo "CIDAG=$RUNNER_TEMP/cidag" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: stacks
+          path: ${{ runner.temp }}/stacks
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: results-*
+          path: ${{ runner.temp }}/results
+      - name: Evaluator of every stack, CI root
+        run: SUBJECT="$GITHUB_WORKSPACE/subject" python3 ci/pipeline.py root --stacks "$RUNNER_TEMP/stacks" --results "$RUNNER_TEMP/results" --weights "$RUNNER_TEMP/weights/weights.json" --out "$RUNNER_TEMP/root" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: ci-root
+          path: ${{ runner.temp }}/root/
+          if-no-files-found: warn

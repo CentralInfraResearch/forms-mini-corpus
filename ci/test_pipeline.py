@@ -1,4 +1,5 @@
 """The decisions of the Planner, the stacks and the evaluator, without any toolchain."""
+import json
 import os
 import shutil
 import sys
@@ -149,6 +150,26 @@ class Stacks(unittest.TestCase):
         for bad in ([ok("a")], [ok("a"), ok("a")], [ok("a"), ok("b"), ok("b")], [ok("a"), ok("b", False)]):
             self.assertFalse(pipeline.verdict(doc, bad)[0], bad)
         self.assertFalse(pipeline.verdict(dict(doc, chunks=chunks[:1]), [ok("a")])[0])
+
+    def test_dealt_chunks_need_no_claim(self):
+        with tempfile.TemporaryDirectory() as d:
+            items = [{"id": str(n), "weight": 100} for n in range(3)]
+            self.assertEqual(stacks.close("unit-go", items, {"commit": "c"}, d, static=True)["take_mode"], "fixed")
+
+    def test_the_results_of_a_runner_cannot_be_added_or_replaced(self):
+        def write(d, path, stack):
+            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+            with open(os.path.join(d, path), "w", encoding="utf-8") as f:
+                json.dump({"stack": stack, "results": [{"id": "a", "ok": True}]}, f)
+        with tempfile.TemporaryDirectory() as d:
+            write(d, "x/unit-go-0.json", "unit-go")
+            self.assertEqual(list(pipeline.read_results(d, {"unit-go": 1})), ["unit-go"])
+        for bad in ([("a/unit-go-0.json", "unit-go"), ("b/unit-go-0.json", "unit-go")], [("unit-go-1.json", "unit-go")],
+                    [("unit-go-0.json", "fuzz-go")], [("extra.json", "unit-go")]):
+            with tempfile.TemporaryDirectory() as d:
+                for path, stack in bad:
+                    write(d, path, stack)
+                self.assertRaises(SystemExit, pipeline.read_results, d, {"unit-go": 1, "fuzz-go": 1})
 
     def test_generated_inputs_are_a_function_of_their_identity(self):
         self.assertEqual(pipeline.inputs("canonical", 1, 50), pipeline.inputs("canonical", 1, 50))

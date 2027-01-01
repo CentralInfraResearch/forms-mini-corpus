@@ -6,8 +6,11 @@ on:
       matrix:
         type: string
         required: true
-permissions:
-  contents: read
+      subject:
+        description: "the commit under test, checked out apart from the CI; empty: the tree the CI runs from"
+        type: string
+        default: ""
+# no permissions here: the caller decides (pipeline.yml lets the runners claim, gate.yml gives them nothing to write with)
 env:
   GO_VERSION: "1.26.12"
   GO_MUTANTS: github.com/P4suta/go-mutants/cmd/go-mutants@v0.0.0-20261021125843-e9c9682eed15
@@ -21,8 +24,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: write   # the claims are refs; only the claim push gets the token
     strategy:
       fail-fast: false
       matrix:
@@ -30,8 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        if: ${{ inputs.subject != '' }}
+        with:
+          ref: ${{ inputs.subject }}
+          path: subject
+          persist-credentials: false
+      - if: ${{ inputs.subject != '' }}
+        run: echo "SUBJECT=$GITHUB_WORKSPACE/subject" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: stacks
@@ -77,7 +85,7 @@ jobs:
           echo "RUST_ANALYZER=$(rustup which --toolchain "$RUST_TOOLCHAIN" rust-analyzer)" >> "$GITHUB_ENV"
       - name: Take from the stack until it is empty
         env:
-          QUEUE_TOKEN: ${{ github.token }}
+          QUEUE_TOKEN: ${{ inputs.subject == '' && github.token || '' }}
         run: >
           python3 ci/pipeline.py run --stacks "$RUNNER_TEMP/stacks" --stack ${{ matrix.stack }} --runner ${{ matrix.runner }}
           --namespace "$NAMESPACE" --out "$RUNNER_TEMP/results"

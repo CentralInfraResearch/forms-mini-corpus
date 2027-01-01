@@ -11,7 +11,8 @@ go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (af
 | full | started by hand | none |
 | release | push of a `v*` tag | none: always full |
 | commit | push to `feature/**` | previous commit |
-| pr | pull request into `main` (also fuzzes) | head of `main` |
+| main | push to `main` (a merged pull request) | none: always full |
+| pr (`gate.yml`) | pull request into `main` (also fuzzes) | head of `main` |
 | nightly | schedule on `main` | last successful nightly |
 
 A run is full when no ancestor of the base has a successful run, `.github` / `ci` changed, or a file changed that the graph does not cover and is
@@ -20,6 +21,18 @@ not a document (a harness, a fuzz target, a build script). Changed `testdata` or
 Stacks: `unit-go`, `unit-rust`, `mutation-go`, `mutation-rust`, `differential`, `fuzz-go`, `fuzz-rust`. All preprocessors and the evaluator
 run every time; an empty stack is true. Heaviest items come first; the take mode is `single`, `fixed` (dealt, no coordination) or `batch`
 (claimed through create-only git refs, shrinking chunks). A runner claims ahead of its executors.
+
+## The gate of a pull request
+
+`gate.yml` runs on `pull_request_target`: the workflow and `ci/` are those of `main`, the commit of the pull request is checked out apart
+in `subject/` and is only tested. No job of the gate has a write token, so the chunks are dealt to the runners instead of claimed. The
+differential dumpers are those of `main`. The one required check is `gate`.
+
+A change of `ci/` or `.github` does not judge itself: the gate runs full with the CI of `main`, runs the fault cases against the changed
+pipeline, and runs its self-test in the `candidate` job.
+
+Known limit: the tree under test runs code in the runner jobs (and in the planner, through the build of the Rust index). It can lie about
+its own results; it cannot change the CI, write to the repository or speak for another runner.
 
 Mutation tests are selected by the DAG: the mutants of an object run with the tests that reach it (all tests when the DAG knows none).
 A mutant that survives them is measured again with every test, so a missing edge costs time, not a wrong verdict.

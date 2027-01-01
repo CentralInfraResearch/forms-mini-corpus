@@ -22,7 +22,9 @@ import planner  # noqa: E402
 import stacks  # noqa: E402
 from planner import run  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the CI that decides
+ROOT = os.path.abspath(os.environ.get("SUBJECT") or HERE)            # the tree under test; a pull request gate keeps them apart
+DUMPERS = ("ci/diffdump/main.go", "rust/examples/diffdump.rs")        # harness of the CI, not of the tree under test
 CI_PATHS = (".github", "ci")
 DATA_PATHS = ("testdata",)
 MANIFESTS = ("go.mod", "rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml")
@@ -87,7 +89,8 @@ def plan(a):
 
     os.makedirs(a.out, exist_ok=True)
     meta = {"commit": head, "base": base or "", "mode": "full" if full else a.mode, "reason": reason or "",
-            "preprocessor_digest": tree_digest(head, ("ci",))}
+            "preprocessor_digest": tree_digest(head, ("ci",)),
+            "ci_commit": run("git", "rev-parse", "HEAD", cwd=HERE).strip()}
     builders = {
         "unit-go": lambda: stacks.unit("go", head_graph, hit),
         "unit-rust": lambda: stacks.unit("rust", head_graph, hit),
@@ -105,7 +108,7 @@ def plan(a):
     print("### Plan: %s (%s), %d of %d objects affected, base %s" % (meta["mode"], meta["reason"] or "diff", len(hit), len(head_graph), base or "-"))
     print("\n| stack | items | measured | weight | runners | take |\n|---|---|---|---|---|---|")
     for name in stacks.STACKS:
-        h = stacks.close(name, builders[name](), meta, a.out, known)
+        h = stacks.close(name, builders[name](), meta, a.out, known, a.static)
         print("| %s | %d | %d | %s | %d | %s |" % (name, h["item_count"], h["measured_weights"], h["total_weight"], h["runners"], h["take_mode"]))
         kind, _, lang = name.partition("-")
         matrix[kind] += [{"stack": name, "name": (lang or ("cases" if kind == "faults" else "go-rust")) + (" %d" % (r + 1) if h["runners"] > 1 else ""),
@@ -196,6 +199,10 @@ class Executor:
             if not ok:
                 raise RuntimeError(detail)
         if stack == "differential":
+            if ROOT != HERE:
+                for path in DUMPERS:
+                    os.makedirs(os.path.dirname(os.path.join(ROOT, path)), exist_ok=True)
+                    shutil.copy(os.path.join(HERE, path), os.path.join(ROOT, path))
             self.go_dump = os.path.join(tmp, "diffdump")
             run("go", "build", "-o", self.go_dump, "./ci/diffdump", cwd=ROOT)
             run("cargo", "build", "--locked", "--release", "--example", "diffdump", cwd=rust)
@@ -375,6 +382,26 @@ def verdict(doc, results):
     return not failed, "failed: %s" % failed[:5] if failed else ""
 
 
+def read_results(directory, runners):
+    """{stack: results} of the results files under `directory`, however the artifacts were unpacked. A file that appears twice, that no
+    runner of a closed stack would write, or that speaks for another stack than its name is an error: a job cannot add or replace
+    the results of another.
+    """
+    by_stack, seen = {}, set()
+    for where, _, files in sorted(os.walk(directory)):
+        for name in sorted(files):
+            stack, _, number = name.removesuffix(".json").rpartition("-")
+            if name in seen or stack not in runners or not number.isdigit() or int(number) >= runners[stack]:
+                raise SystemExit("unexpected results file: " + os.path.join(where, name))
+            seen.add(name)
+            with open(os.path.join(where, name), encoding="utf-8") as f:
+                doc = json.load(f)
+            if doc["stack"] != stack:
+                raise SystemExit("%s speaks for %s" % (name, doc["stack"]))
+            by_stack.setdefault(stack, []).extend(doc["results"])
+    return by_stack
+
+
 def definition(commit, name):
     """The static data of a node: what is tested with. Nothing of what was selected or how it ran."""
     lang = name.split("-")[-1]
@@ -387,21 +414,21 @@ def root(a):
     """Evaluator of every stack, then the CI root (Relay pkg/cidag): recomputable from the bundle without running anything."""
     commit = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
     environment = tree_digest(commit, MANIFESTS)
-    by_stack = {}
-    for name in sorted(os.listdir(a.results)) if os.path.isdir(a.results) else []:
-        with open(os.path.join(a.results, name), encoding="utf-8") as f:
-            doc = json.load(f)
-        by_stack.setdefault(doc["stack"], []).extend(doc["results"])
+    docs = {}
+    for name in stacks.STACKS:
+        with open(os.path.join(a.stacks, name + ".json"), encoding="utf-8") as f:   # no header, no verdict: this fails
+            docs[name] = json.load(f)
+        if docs[name]["header"]["commit"] != commit:
+            raise SystemExit(name + ": the stack was made for another commit")
+    by_stack = read_results(a.results, {name: d["header"]["runners"] for name, d in docs.items()})
+    ci_commit = run("git", "rev-parse", "HEAD", cwd=HERE).strip()
     template = [{"id": "run", "needs": [], "definition_digest": tree_digest(commit, CI_PATHS)}]
-    evidence = {"run": {"inputs": {"commit": commit}, "result": {"status": "success", "digest": stacks.digest(commit)}}}
+    evidence = {"run": {"inputs": {"commit": commit, "ci": ci_commit}, "result": {"status": "success", "digest": stacks.digest(commit)}}}
     known = read_weights(os.path.join(a.stacks, "known-weights.json"))
     good = True
     print("### Evaluator\n\n| node | items | result | why |\n|---|---|---|---|")
     for name in stacks.STACKS:
-        with open(os.path.join(a.stacks, name + ".json"), encoding="utf-8") as f:   # no header, no verdict: this fails
-            doc = json.load(f)
-        if doc["header"]["commit"] != commit:
-            raise SystemExit(name + ": the stack was made for another commit")
+        doc = docs[name]
         ok, why = verdict(doc, by_stack.get(name, []))
         stacks.learn(known, name, doc["chunks"], by_stack.get(name, []))
         good &= ok
@@ -437,6 +464,7 @@ def main():
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     p.add_argument("--fuzz", action="store_true", help="fuzz although the run is not full (pull request into main)")
     p.add_argument("--weights", default="", help="measured weights of earlier runs, if any")
+    p.add_argument("--static", action="store_true", help="deal the chunks to the runners: they get no token to claim with")
     p.add_argument("--out", required=True)
     r = sub.add_parser("run")
     r.add_argument("--stacks", required=True)

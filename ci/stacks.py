@@ -81,12 +81,14 @@ def learn(known, name, chunks, results):
     return known
 
 
-def close(name, items, meta, outdir, known=None):
+def close(name, items, meta, outdir, known=None, static=False):
     """Write the stack with its header, once and in one step."""
     measured = weigh(name, items, known or {})
     total = sum(i["weight"] for i in items)
     runners = min(MAX_RUNNERS, len(items), max(1, math.ceil(total / TARGET_SECONDS))) if items else 0
     mode, chunks = chunk(items, runners)
+    if static and chunks:
+        mode = "fixed"   # the chunks are dealt round robin, heaviest first
     header = dict(meta, schema=SCHEMA, stack=name, item_count=len(items), measured_weights=measured, items_digest=digest(chunks), total_weight=round(total, 1),
                   runners=runners, take_mode=mode)
     path = os.path.join(outdir, name + ".json")

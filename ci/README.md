@@ -29,3 +29,5 @@ Not there yet: leases and reclaim (a dead runner makes its node false), measured
 as objects (a diff run trusts the base's successful run), signing of the root.
 
 Manual start needs the workflow on the default branch; until then a first push to a feature branch runs full.
+
+Every push to `feature/**` is measured against the previous commit that has a successful run.

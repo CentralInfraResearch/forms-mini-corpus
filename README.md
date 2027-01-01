@@ -31,3 +31,5 @@ Planner-driven pipeline, see [`ci/README.md`](ci/README.md).
 ## Licence
 
 Apache-2.0, as the source. See [`LICENSE`](LICENSE).
+
+Pushes to `feature/**` are measured against the previous commit with a successful run.

@@ -107,6 +107,7 @@ jobs:
       coverage: ${{ steps.plan.outputs.coverage }}
       seeded: ${{ steps.plan.outputs.seeded }}
       supply: ${{ steps.plan.outputs.supply }}
+      mutesting: ${{ steps.plan.outputs.mutesting }}
       faults: ${{ steps.plan.outputs.faults }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -217,6 +218,14 @@ jobs:
       subject: ${{ needs.resolve.outputs.sha }}
       matrix: ${{ needs.plan.outputs.supply }}
 
+  mutesting:
+    needs: [resolve, plan]
+    if: ${{ needs.plan.outputs.mutesting != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ needs.resolve.outputs.sha }}
+      matrix: ${{ needs.plan.outputs.mutesting }}
+
   faults:
     needs: [resolve, plan]
     if: ${{ needs.plan.outputs.faults != '[]' }}
@@ -227,7 +236,7 @@ jobs:
 
   root:
     name: verdict
-    needs: [resolve, check, candidate, plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply]
+    needs: [resolve, check, candidate, plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply, mutesting]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

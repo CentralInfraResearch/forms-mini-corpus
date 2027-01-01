@@ -143,6 +143,25 @@ class Quality(unittest.TestCase):
         self.assertEqual(len(quality.supply(set(), True)), 2)
 
 
+class SecondEngine(unittest.TestCase):
+    def report(self, escaped, total=3, errors=0):
+        return {"stats": {"totalMutantsCount": total, "errorCount": errors},
+                "escaped": [{"mutator": {"originalFilePath": "/x/go/a.go"}, "diff": "--- Original\n+++ New\n@@\n-\tx > 0\n+\tx > -1\n"}
+                            for _ in range(escaped)]}
+
+    def test_only_a_reviewed_mutant_may_escape(self):
+        reviewed = [{"file": "a.go", "original": "x > 0", "mutated": "x > -1"}]
+        self.assertEqual(quality.survivors(self.report(1), reviewed), (True, ""))
+        self.assertEqual(quality.survivors(self.report(0), []), (True, ""))
+        self.assertIn("a.go: x > 0 -> x > -1", quality.survivors(self.report(1), [])[1])
+        for bad in (self.report(0, total=0), self.report(0, errors=1)):
+            self.assertFalse(quality.survivors(bad, reviewed)[0])
+
+    def test_the_second_engine_is_the_nightlys(self):
+        self.assertEqual(quality.mutesting("full"), [])
+        self.assertEqual(len(quality.mutesting("nightly")), 1)
+
+
 class Completeness(unittest.TestCase):
     def docs(self, **items):
         return {name.replace("_", "-"): {"chunks": [got]} for name, got in items.items()}

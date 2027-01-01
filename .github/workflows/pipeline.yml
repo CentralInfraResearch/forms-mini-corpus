@@ -9,6 +9,11 @@ name: pipeline
 # Any mode runs full when no ancestor of the base has a successful root, or the CI itself (.github, ci) changed.
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [full, nightly]
+        default: full
   push:
     branches: ["main"]
     tags: ["v*"]
@@ -41,6 +46,7 @@ jobs:
       coverage: ${{ steps.plan.outputs.coverage }}
       seeded: ${{ steps.plan.outputs.seeded }}
       supply: ${{ steps.plan.outputs.supply }}
+      mutesting: ${{ steps.plan.outputs.mutesting }}
       faults: ${{ steps.plan.outputs.faults }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -78,8 +84,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          WANTED: ${{ inputs.mode }}
         run: |
           set -euo pipefail
+          [ "$WANTED" = nightly ] && EVENT=schedule
           args=()
           case $EVENT in
           workflow_dispatch) args=(--mode full) ;;
@@ -102,6 +110,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.unit }}
 
   mutation:
@@ -111,6 +120,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.mutation }}
 
   differential:
@@ -120,6 +130,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.differential }}
 
   fuzz:
@@ -129,6 +140,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.fuzz }}
 
   lint:
@@ -138,6 +150,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.lint }}
 
   coverage:
@@ -147,6 +160,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.coverage }}
 
   seeded:
@@ -156,6 +170,7 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.seeded }}
 
   supply:
@@ -165,7 +180,18 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.supply }}
+
+  mutesting:
+    needs: plan
+    if: ${{ needs.plan.outputs.mutesting != '[]' }}
+    permissions:
+      contents: write   # the claims are refs
+    uses: ./.github/workflows/stack.yml
+    with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
+      matrix: ${{ needs.plan.outputs.mutesting }}
 
   faults:
     needs: plan
@@ -174,11 +200,12 @@ jobs:
       contents: write   # the claims are refs
     uses: ./.github/workflows/stack.yml
     with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.faults }}
 
   root:
     name: evaluator and CI root
-    needs: [plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply]
+    needs: [plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply, mutesting]
     if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -221,8 +248,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          WANTED: ${{ inputs.mode }}
         run: |
           set -o pipefail
+          [ "$WANTED" = nightly ] && EVENT=schedule
           args=(--mode full)
           [ "$EVENT" = push ] && [ "$GITHUB_REF_TYPE" = tag ] && args=(--mode release)
           if [ "$EVENT" = schedule ]; then

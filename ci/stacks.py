@@ -17,6 +17,7 @@ MAX_RUNNERS = 4
 TARGET_SECONDS = 60
 GO_SECONDS_PER_MUTANT, RUST_SECONDS_PER_MUTANT = 0.3, 1.5   # estimates; no measured history yet
 FUZZ_SECONDS = 30
+NIGHTLY_FUZZ_SECONDS = 600
 DIFF_BATCHES, DIFF_BATCH_SIZE = 8, 500
 DIFF_OPS = {   # every library object the two dumpers call for an operation
     "canonical": ("go:formsmini/go.CanonicalBytes", "go:formsmini/go.CanonicalDigest",
@@ -165,10 +166,10 @@ def differential(hit, everything):
             for op, sides in sorted(DIFF_OPS.items()) if everything or hit & set(sides) for b in range(DIFF_BATCHES)]
 
 
-def fuzz(lang, hit, everything):
+def fuzz(lang, hit, everything, seconds=FUZZ_SECONDS):
     """The fuzz targets of a language whose entry object is affected; all of them when everything is."""
     hit = set(hit)
-    return [{"id": lang + ":" + t, "weight": FUZZ_SECONDS, "target": t, "seconds": FUZZ_SECONDS}
+    return [{"id": lang + ":" + t, "weight": seconds, "target": t, "seconds": seconds}
             for t, sides in sorted(DIFF_OPS.items())
             if everything or hit & {s for s in sides if s.startswith(lang + ":")}]
 

@@ -107,7 +107,9 @@ def plan(a):
     everything = full or changed_env
     hit = planner.affected(head_graph, base_graph, everything)
     # a commit run fuzzes what the change reaches; the others fuzz everything or nothing
-    fuzzed = (hit, everything) if a.mode == "commit" else ((), full or a.fuzz)
+    nightly = a.mode == "nightly"   # the slow checks run whole there, whatever changed
+    fuzzed = (hit, everything) if a.mode == "commit" else ((), full or a.fuzz or nightly,
+                                                           stacks.NIGHTLY_FUZZ_SECONDS if nightly else stacks.FUZZ_SECONDS)
 
     os.makedirs(a.out, exist_ok=True)
     meta = {"commit": head, "base": base or "", "mode": "full" if full else a.mode, "reason": reason or "",
@@ -121,11 +123,12 @@ def plan(a):
         "differential": lambda: stacks.differential(hit, everything),
         "fuzz-go": lambda: stacks.fuzz("go", *fuzzed),
         "fuzz-rust": lambda: stacks.fuzz("rust", *fuzzed),
-        "faults": lambda: stacks.faults(full and a.mode != "commit"),   # the pipeline's own tests are the gate's business
+        "faults": lambda: stacks.faults((full or nightly) and a.mode != "commit"),   # the pipeline's own tests are the gate's business
         "lint": quality.lint,
         "coverage": quality.coverage,
-        "seeded": lambda: quality.seeded(quality.defects(), changed_files, everything),
-        "supply": lambda: quality.supply(changed_files, everything or a.mode == "nightly"),
+        "seeded": lambda: quality.seeded(quality.defects(), changed_files, everything or nightly),
+        "supply": lambda: quality.supply(changed_files, everything or nightly),
+        "mutesting": lambda: quality.mutesting(a.mode),
     }
     known = read_weights(a.weights)
     with open(os.path.join(a.out, "known-weights.json"), "w", encoding="utf-8") as f:
@@ -323,6 +326,8 @@ class Executor:
             return quality.run_lint(item, ROOT)
         if self.stack == "supply":
             return quality.run_supply(item, ROOT)
+        if self.stack == "mutesting":
+            return quality.run_mutesting(ROOT, self.tmp)
         if self.stack == "coverage":
             return quality.run_coverage(item, ROOT, self.tmp)
         if self.stack == "seeded":

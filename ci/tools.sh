@@ -7,11 +7,15 @@ mkdir -p "$bin"
 echo "$bin" >> "$GITHUB_PATH"
 is() { [ "$stack" = "$1" ] || [ "$stack" = faults ]; }
 goinstall() { GOBIN="$bin" go install "$1"; }
+goinstall_127() { GOTOOLCHAIN=go1.27.2 goinstall "$1"; }
 
 if is lint; then
   rustup component add rustfmt clippy --toolchain "$RUST_TOOLCHAIN"
   goinstall honnef.co/go/tools/cmd/staticcheck@v0.6.1
   goinstall golang.org/x/tools/cmd/deadcode@v0.44.0
+fi
+if is mutesting; then   # the second engine needs the newer Go
+  goinstall_127 github.com/avito-tech/go-mutesting/cmd/go-mutesting@v0.0.0-20261002081621-9ce5f731e321
 fi
 if is supply; then
   goinstall golang.org/x/vuln/cmd/govulncheck@v1.1.4

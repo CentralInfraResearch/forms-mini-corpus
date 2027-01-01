@@ -48,9 +48,14 @@ CASES = {
     "silent-tests": ([("go/canonical_test.go", "// node builds", "func TestMain(m *testing.M) { os.Exit(0) }\n\n// node builds")],
                      {"seeded": "the defect survived"}),
     "banned-crate": ([after("ci/deny.toml", "[bans]\n", 'deny = [{ crate = "serde_json" }]\n')], {"supply": "banned"}),
+    "second-engine": ([("go/canonical_test.go", "// node builds", "func TestMain(m *testing.M) { os.Exit(0) }\n\n// node builds")],
+                      {"mutesting": "mutants survived"}),
     "tampering": ([], {}),
     "blind-extractor": ([], {}),
 }
+
+
+NIGHTLY_CASES = ("second-engine",)   # their stack is filled on the nightly only; without a base it is a full one
 
 
 def apply(tree, edits):
@@ -67,7 +72,7 @@ def apply(tree, edits):
 class Copy:
     """A worktree of HEAD with one fault committed, and the pipeline run inside it."""
 
-    def __init__(self, tmp, edits):
+    def __init__(self, tmp, edits, mode="full"):
         self.tmp, self.tree = tmp, os.path.join(tmp, "tree")
         self.env = {k: v for k, v in os.environ.items() if k not in ("CARGO_TARGET_DIR", "GITHUB_OUTPUT", "QUEUE_TOKEN", "SUBJECT")}
         self.git("worktree", "add", "-q", "--detach", self.tree, "HEAD", cwd=ROOT)
@@ -76,7 +81,7 @@ class Copy:
                  "-c", "commit.gpgsign=false", "commit", "-qam", "injected fault", "--allow-empty")
         self.stacks, self.results, self.remote = (os.path.join(tmp, n) for n in ("stacks", "results", "queue.git"))
         self.git("init", "-q", "--bare", self.remote)
-        plan = self.pipeline("plan", "--mode", "full", "--out", self.stacks)
+        plan = self.pipeline("plan", "--mode", mode, "--out", self.stacks)
         if plan.returncode:
             raise RuntimeError("plan failed: " + plan.stderr[-1500:])
 
@@ -174,7 +179,7 @@ def run_case(name):
     tmp = tempfile.mkdtemp(prefix="fault-")
     copy = None
     try:
-        copy = Copy(tmp, edits)
+        copy = Copy(tmp, edits, "nightly" if name in NIGHTLY_CASES else "full")
         if name == "blind-extractor":
             return blind(copy)
         if name == "tampering":

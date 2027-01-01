@@ -33,6 +33,7 @@ jobs:
       coverage: ${{ steps.plan.outputs.coverage }}
       seeded: ${{ steps.plan.outputs.seeded }}
       supply: ${{ steps.plan.outputs.supply }}
+      mutesting: ${{ steps.plan.outputs.mutesting }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -133,9 +134,16 @@ jobs:
     with:
       matrix: ${{ needs.plan.outputs.supply }}
 
+  mutesting:
+    needs: plan
+    if: ${{ needs.plan.outputs.mutesting != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.mutesting }}
+
   report:
     name: feedback (report, lint, coverage)
-    needs: [plan, unit, mutation, differential, fuzz, lint, coverage, seeded, supply]
+    needs: [plan, unit, mutation, differential, fuzz, lint, coverage, seeded, supply, mutesting]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

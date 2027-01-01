@@ -63,7 +63,7 @@ def graph(tree):
                 continue
             out[lang + ":" + n["id"]] = {
                 "lang": lang, "file": file, "line": n.get("line"), "end_line": n.get("end_line", n.get("line")),
-                "test": bool(n.get("test")), "entry": bool(n.get("entry")), "key": keys[n["id"]],
+                "test": bool(n.get("test")), "entry": bool(n.get("entry")), "key": keys[n["id"]], "src": n["src_sha256"],
                 "deps": [lang + ":" + str(x) for x in n.get("deps", [])],
             }
     if not any(o["lang"] == "go" for o in out.values()) or not any(o["lang"] == "rust" for o in out.values()):
@@ -85,12 +85,14 @@ def reach(objects, start):
 def affected(head, base, everything=False):
     """The sorted ids of the head objects a change reaches.
 
-    An object is affected when its closure key differs from the base (or it is new), or when a test that reaches it changed or
-    disappeared: a weakened test must measure again what it used to check. Without a base every object is affected.
+    An object is affected when its closure key differs from the base (or it is new). On top of that, when test code was rewritten or a
+    test disappeared, what that test reaches is affected too: a weakened test must measure again what it used to check. A test whose
+    key changed only because of the code under it was not rewritten and widens nothing. Without a base every object is affected.
     """
     if everything or base is None:
         return sorted(head)
     changed = {i for i, o in head.items() if i not in base or base[i]["key"] != o["key"]}
-    changed_tests = [i for i in changed if head[i]["test"]]
-    gone_tests = [i for i, o in base.items() if o["test"] and i not in head]
-    return sorted(changed | {i for i in reach(head, changed_tests) | reach(base, gone_tests) if i in head})
+    edited = {i for i, o in head.items() if o["test"] and (i not in base or base[i]["src"] != o["src"])}
+    rewritten = [i for i, o in head.items() if o["test"] and edited & reach(head, [i])]
+    gone = [i for i, o in base.items() if o["test"] and i not in head]
+    return sorted(changed | {i for i in reach(head, rewritten) | reach(base, gone) if i in head})

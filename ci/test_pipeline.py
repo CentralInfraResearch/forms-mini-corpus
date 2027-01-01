@@ -10,8 +10,8 @@ import planner  # noqa: E402
 import stacks  # noqa: E402
 
 
-def obj(key, deps=(), test=False):
-    return {"key": key, "deps": list(deps), "test": test}
+def obj(key, deps=(), test=False, src=None):
+    return {"key": key, "deps": list(deps), "test": test, "src": src or key}
 
 
 class Planner(unittest.TestCase):
@@ -26,6 +26,11 @@ class Planner(unittest.TestCase):
     def test_a_changed_test_takes_what_it_reaches(self):
         head = dict(self.base, t=obj("3x", ["a"], True))
         self.assertEqual(planner.affected(head, self.base), ["a", "t"])
+
+    def test_a_changed_dependency_does_not_widen_to_everything_its_test_reaches(self):
+        base = {"a": obj("1"), "b": obj("2"), "t": obj("3", ["a", "b"], True)}
+        head = dict(base, a=obj("1x"), t=obj("3x", ["a", "b"], True, src="3"))
+        self.assertEqual(planner.affected(head, base), ["a", "t"])
 
     def test_a_removed_test_takes_what_it_used_to_reach(self):
         head = {k: v for k, v in self.base.items() if k != "u"}

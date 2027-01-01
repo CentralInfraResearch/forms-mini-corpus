@@ -76,6 +76,12 @@ class Feedback(unittest.TestCase):
         lcov = "SF:/x/rust/src/a.rs\nDA:1,0\nDA:2,3\nend_of_record\n"
         self.assertEqual(feedback.lcov_coverage(lcov, "/x"), {"rust/src/a.rs": {1: False, 2: True}})
 
+    def test_the_same_failure_is_said_once(self):
+        bad = [{"id": "a", "detail": "x"}, {"id": "b", "detail": "x"}, {"id": "c", "detail": "y"}]
+        got = feedback.blocks("mutation-go", bad)
+        self.assertEqual(len(got), 2)
+        self.assertIn("`a` and 1 more", got[0])
+
     def test_a_commit_fuzzes_only_what_it_reaches(self):
         self.assertEqual([i["id"] for i in stacks.fuzz("go", ["go:formsmini/go.NumericProfileToken"], False)], ["go:numeric"])
         self.assertEqual(stacks.fuzz("rust", ["go:formsmini/go.NumericProfileToken"], False), [])

@@ -107,6 +107,15 @@ def coverage(base):
     return rows
 
 
+def blocks(name, bad, limit=10):
+    """One block per distinct failure of a stack: the same reason under many items is said once."""
+    same = {}
+    for r in bad:
+        same.setdefault(r["detail"].strip()[-800:], []).append(r["id"])
+    return ["**%s** `%s`%s\n```\n%s\n```" % (name, ids[0], " and %d more" % (len(ids) - 1) if len(ids) > 1 else "", detail)
+            for detail, ids in list(same.items())[:limit]]
+
+
 def report(stack_dir, results_dir, skipped=()):
     """(ok, markdown) of one run: what failed, where, and what the gate of a pull request would refuse."""
     docs = {}
@@ -125,8 +134,7 @@ def report(stack_dir, results_dir, skipped=()):
         text.append("| %s | %d | %s |" % (name, count, state))
         if state == "FAIL":
             bad = [r for r in by_stack.get(name, []) if not r["ok"]]
-            failed.append((name, ["**%s** `%s`\n```\n%s\n```" % (name, r["id"], r["detail"].strip()[-800:]) for r in bad[:10]]
-                           or ["**%s**: %s" % (name, why)]))
+            failed.append((name, blocks(name, bad) or ["**%s**: %s" % (name, why)]))
     for _, blocks in failed:
         text += [""] + blocks
     return [n for n, _ in failed], "\n".join(text)

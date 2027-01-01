@@ -271,7 +271,7 @@ class Executor:
     def _answer(self):
         line = self.session.stdout.readline()
         if not line:
-            raise RuntimeError("the mutation executor ended without an answer")
+            raise RuntimeError("the mutation executor ended without an answer (do the tests pass unmutated?)")
         return json.loads(line)
 
     def _mutate_go(self, item):

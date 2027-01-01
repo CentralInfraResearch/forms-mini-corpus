@@ -1,0 +1,247 @@
+name: object-queue
+# Every Go and Rust mutant, from one dynamic queue per language (the queue of CIC_Relay, see .github/actions/relay-queue).
+on:
+  push:
+    branches: ["main", "ci/**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: object-queue-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  GO_VERSION: "1.26.12"
+  GO_MUTANTS: github.com/P4suta/go-mutants/cmd/go-mutants@v0.0.0-20261021125843-e9c9682eed15
+  MAX_WORKERS: "4"
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+jobs:
+  go-plan:
+    name: go (plan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      workers: ${{ steps.plan.outputs.workers }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/relay-queue
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Tools, go-mutants (pinned) and objinventory
+        run: |
+          go install "$GO_MUTANTS"
+          (cd "$RELAY/tools/objinventory" && go build -o "$RUNNER_TEMP/objinventory" .)
+          echo "OBJINVENTORY=$RUNNER_TEMP/objinventory" >> "$GITHUB_ENV"
+      - name: Catalogue and task set
+        id: plan
+        env:
+          T: ${{ runner.temp }}/plan
+        run: ./ci/plan.sh go | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: plan-go
+          path: ${{ runner.temp }}/plan/
+          if-no-files-found: error
+
+  go-worker:
+    name: go (worker ${{ matrix.worker }})
+    needs: go-plan
+    if: ${{ needs.go-plan.outputs.workers != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true  # the verdict is finalize's: a dead worker's tasks go back to the queue
+    permissions:
+      contents: write  # the task set, claims and results are refs of the queue
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: ${{ fromJSON(needs.go-plan.outputs.workers) }}
+    env:
+      NAMESPACE: objq/${{ github.run_id }}-${{ github.run_attempt }}-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/relay-queue
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: plan-go
+          path: ${{ runner.temp }}/plan
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Tool, objmutexec (go-mutants engine API, pinned in its go.mod)
+        run: |
+          (cd "$RELAY/tools/objmutexec" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/objmutexec" .)
+          echo "OBJMUTEXEC=$RUNNER_TEMP/objmutexec" >> "$GITHUB_ENV"
+      - name: Publish the task set (the first worker creates it), then measure from the queue
+        env:
+          T: ${{ runner.temp }}/plan
+          OBJQ_GIT_TOKEN: ${{ github.token }}  # the queue's own git only: object_queue.py takes it out of the environment
+        run: |
+          set -o pipefail
+          ./ci/queue.sh go publish
+          ./ci/queue.sh go worker --name "w${{ matrix.worker }}" | tee "$RUNNER_TEMP/worker.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: worker-go-w${{ matrix.worker }}
+          path: ${{ runner.temp }}/worker.log
+          if-no-files-found: warn
+
+  go-finalize:
+    name: go (finalize)
+    needs: [go-plan, go-worker]
+    if: ${{ always() && needs.go-plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # reads the queue, and deletes its refs after a successful finalize
+    env:
+      NAMESPACE: objq/${{ github.run_id }}-${{ github.run_attempt }}-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/relay-queue
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: plan-go
+          path: ${{ runner.temp }}/plan
+      - name: Every task done, every mutant once
+        env:
+          T: ${{ runner.temp }}/plan
+          OBJQ_GIT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./ci/queue.sh go finalize
+          python3 ci/report.py go "$T/final.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: final-go
+          path: |
+            ${{ runner.temp }}/plan/final.json
+            ${{ runner.temp }}/plan/log.json
+          if-no-files-found: error
+      - name: Delete the refs of this run
+        env:
+          OBJQ_GIT_TOKEN: ${{ github.token }}
+        run: ./ci/queue.sh go cleanup
+
+  rust-plan:
+    name: rust (plan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      workers: ${{ steps.plan.outputs.workers }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/relay-queue
+      - name: Rust toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.2,cargo-mutants@27.1.0
+      - name: Catalogue and task set
+        id: plan
+        env:
+          T: ${{ runner.temp }}/plan
+        run: ./ci/plan.sh rust | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: plan-rust
+          path: ${{ runner.temp }}/plan/
+          if-no-files-found: error
+
+  rust-worker:
+    name: rust (worker ${{ matrix.worker }})
+    needs: rust-plan
+    if: ${{ needs.rust-plan.outputs.workers != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true  # the verdict is finalize's: a dead worker's tasks go back to the queue
+    permissions:
+      contents: write  # the task set, claims and results are refs of the queue
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: ${{ fromJSON(needs.rust-plan.outputs.workers) }}
+    env:
+      NAMESPACE: objq/${{ github.run_id }}-${{ github.run_attempt }}-rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/relay-queue
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: plan-rust
+          path: ${{ runner.temp }}/plan
+      - name: Rust toolchain (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Publish the task set (the first worker creates it), then measure from the queue
+        env:
+          T: ${{ runner.temp }}/plan
+          OBJQ_GIT_TOKEN: ${{ github.token }}  # the queue's own git only: object_queue.py takes it out of the environment
+        run: |
+          set -o pipefail
+          ./ci/queue.sh rust publish
+          ./ci/queue.sh rust worker --name "w${{ matrix.worker }}" | tee "$RUNNER_TEMP/worker.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: worker-rust-w${{ matrix.worker }}
+          path: ${{ runner.temp }}/worker.log
+          if-no-files-found: warn
+
+  rust-finalize:
+    name: rust (finalize)
+    needs: [rust-plan, rust-worker]
+    if: ${{ always() && needs.rust-plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # reads the queue, and deletes its refs after a successful finalize
+    env:
+      NAMESPACE: objq/${{ github.run_id }}-${{ github.run_attempt }}-rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/relay-queue
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: plan-rust
+          path: ${{ runner.temp }}/plan
+      - name: Every task done, every mutant once
+        env:
+          T: ${{ runner.temp }}/plan
+          OBJQ_GIT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./ci/queue.sh rust finalize
+          python3 ci/report.py rust "$T/final.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: final-rust
+          path: |
+            ${{ runner.temp }}/plan/final.json
+            ${{ runner.temp }}/plan/log.json
+          if-no-files-found: error
+      - name: Delete the refs of this run
+        env:
+          OBJQ_GIT_TOKEN: ${{ github.token }}
+        run: ./ci/queue.sh rust cleanup

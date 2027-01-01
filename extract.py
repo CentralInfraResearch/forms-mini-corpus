@@ -42,7 +42,7 @@ go = cut(go, "// ParsePoC reads", "// CheckNumericProfile checks")
 put("go/numericprofile.go", go)
 
 # stubs standing in for the rest of the library
-put("go/go.mod", "module formsmini\n\ngo 1.25\n")
+put("go.mod", "module formsmini\n\ngo 1.25\n")
 put("go/stubs.go", '''package forms
 
 import (

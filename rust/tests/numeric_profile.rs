@@ -33,3 +33,18 @@ fn check_profile() {
     }
     assert!(check_numeric_profile(&Node::new(Value::Unsupported("1.5".into()))).is_err());
 }
+
+#[test]
+fn later_items_are_checked_and_the_token_is_named() {
+    let ok = || Node::new(Value::Int(0));
+    let big = || Node::new(Value::Int(NUMERIC_PROFILE_LIMIT + 1));
+    for n in [
+        Node::new(Value::Seq(vec![ok(), big()])),
+        Node::map(vec![("a", ok()), ("b", big())]),
+    ] {
+        match check_numeric_profile(&n) {
+            Err(Error::Profile(m)) => assert_eq!(m, "the number \"9007199254740992\" is outside cic-poc-numeric/1"),
+            other => panic!("{other:?}"),
+        }
+    }
+}

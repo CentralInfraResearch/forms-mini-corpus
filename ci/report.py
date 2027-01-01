@@ -5,6 +5,7 @@ import json
 import sys
 
 lang, path = sys.argv[1], sys.argv[2]
+report_only = "--report-only" in sys.argv[3:]
 with open(path, encoding="utf-8") as fh:
     doc = json.load(fh)
 count = collections.Counter()
@@ -13,4 +14,4 @@ for m in doc["mutants"]:
 print(f"{lang}: {len(doc['mutants'])} mutants {dict(count)}; tasks {doc['tasks']}")
 print("mutants per worker:", dict(collections.Counter(m.get("worker") for m in doc["mutants"])))
 bad = count["survived"] + count["lived"] + count["uncovered"]
-sys.exit(f"{bad} mutant(s) survived or are uncovered" if bad else 0)
+sys.exit(f"{bad} mutant(s) survived or are uncovered" if bad and not report_only else 0)

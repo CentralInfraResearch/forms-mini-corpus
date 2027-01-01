@@ -121,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           ./ci/queue.sh go finalize
-          python3 ci/report.py go "$T/final.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 ci/report.py go "$T/final.json" --report-only | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: final-go
@@ -133,6 +133,8 @@ jobs:
         env:
           OBJQ_GIT_TOKEN: ${{ github.token }}
         run: ./ci/queue.sh go cleanup
+      - name: No mutant survived
+        run: python3 ci/report.py go "${{ runner.temp }}/plan/final.json"
 
   rust-plan:
     name: rust (plan)
@@ -233,7 +235,7 @@ jobs:
         run: |
           set -euo pipefail
           ./ci/queue.sh rust finalize
-          python3 ci/report.py rust "$T/final.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 ci/report.py rust "$T/final.json" --report-only | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: final-rust
@@ -245,3 +247,5 @@ jobs:
         env:
           OBJQ_GIT_TOKEN: ${{ github.token }}
         run: ./ci/queue.sh rust cleanup
+      - name: No mutant survived
+        run: python3 ci/report.py rust "${{ runner.temp }}/plan/final.json"

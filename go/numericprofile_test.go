@@ -45,3 +45,20 @@ func TestCheckNumericProfile(t *testing.T) {
 		t.Error("nil refused")
 	}
 }
+
+func TestCheckNumericProfileLaterItemsAndMessage(t *testing.T) {
+	ok, big := &Node{Kind: KindInt}, &Node{Kind: KindInt, Int: NumericProfileLimit + 1, Pos: &Pos{Line: 3, Column: 7}}
+	for _, n := range []*Node{
+		{Kind: KindSeq, Items: []*Node{ok, big}},
+		{Kind: KindMap, Entries: []Entry{{Key: "a", Value: ok}, {Key: "b", Value: big}}},
+	} {
+		err := CheckNumericProfile(n)
+		want := `the number "9007199254740992" at line 3, column 7 is outside cic-poc-numeric/1`
+		if err == nil || err.Error() != want {
+			t.Errorf("got %v", err)
+		}
+	}
+	if err := CheckNumericProfile(&Node{Kind: KindUnsupported, Str: "1.5"}); err == nil || err.Error() != `the number "1.5" is outside cic-poc-numeric/1` {
+		t.Errorf("no position: %v", err)
+	}
+}

@@ -30,10 +30,14 @@ wants the right stack false (and altered results, bundle and stack detected). On
 Root: one node per stack (test definition digest, environment digest, true/false) and a `run` node with the commit. Object counts, runner
 counts and selection are not part of it. The root shows that the data is consistent, **not** that anything ran: it is not signed yet.
 
+Weights: the first time an item is estimated; the root job records the measured seconds of the successful items (per mutant for
+mutation) in `weights.json`, kept in the Actions cache and used by the next preprocessors. The weights order the stack and size the
+runner count; they are no part of the root.
+
 Components at pinned commits (`.github/actions/components`): graph extractors and `merkle.py` from cic-primitive-forms; the mutation
 executors and `cidag` from CIC_Relay.
 
-Not there yet: leases and reclaim (a dead runner makes its node false), measured weights (they are estimates), reuse of earlier results
+Not there yet: leases and reclaim (a dead runner makes its node false), reuse of earlier results
 as objects (a diff run trusts the base's successful run), signing of the root.
 
 Manual start needs the workflow on the default branch; until then a first push to a feature branch runs full.

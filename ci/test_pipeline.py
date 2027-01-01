@@ -115,6 +115,15 @@ class Stacks(unittest.TestCase):
         self.assertEqual(scheduled(["go:a"], set(), False), ["in"])
         self.assertEqual(scheduled([], {"go/a.go"}, False), ["outside"])
 
+    def test_measured_times_replace_estimates_per_mutant(self):
+        item = {"id": "o", "weight": 9.0, "mutants": ["a", "b"]}
+        known = stacks.learn({}, "mutation-go", [[item]], [{"id": "o", "ok": True, "seconds": 4.0}])
+        self.assertEqual(known, {"mutation-go": {"o": 2.0}})
+        grown = [{"id": "o", "weight": 9.0, "mutants": ["a", "b", "c"]}, {"id": "new", "weight": 9.0, "mutants": ["d"]}]
+        self.assertEqual(stacks.weigh("mutation-go", grown, known), 1)
+        self.assertEqual([i["weight"] for i in grown], [6.0, 9.0])
+        self.assertEqual(stacks.learn({}, "s", [[item]], [{"id": "o", "ok": False, "seconds": 4.0}]), {})
+
     def test_the_dag_selects_the_tests_of_a_mutant(self):
         def o(line, deps=(), test=False):
             return {"lang": "go", "file": "go/a.go", "line": line, "end_line": line + 5, "deps": list(deps), "test": test, "entry": test}

@@ -44,6 +44,14 @@ def find_base(candidate, repo):
     return None
 
 
+def read_weights(path):
+    """The measured weights of earlier runs; none is a normal start."""
+    if not path or not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def plan(a):
     """Planner, then every stack preprocessor, always all of them."""
     head = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
@@ -90,12 +98,15 @@ def plan(a):
         "fuzz-rust": lambda: stacks.fuzz("rust", fuzzing),
         "faults": lambda: stacks.faults(full),
     }
+    known = read_weights(a.weights)
+    with open(os.path.join(a.out, "known-weights.json"), "w", encoding="utf-8") as f:
+        json.dump(known, f)
     matrix = {kind: [] for kind in stacks.KINDS}   # one group per test kind in the Actions sidebar
     print("### Plan: %s (%s), %d of %d objects affected, base %s" % (meta["mode"], meta["reason"] or "diff", len(hit), len(head_graph), base or "-"))
-    print("\n| stack | items | weight | runners | take |\n|---|---|---|---|---|")
+    print("\n| stack | items | measured | weight | runners | take |\n|---|---|---|---|---|---|")
     for name in stacks.STACKS:
-        h = stacks.close(name, builders[name](), meta, a.out)
-        print("| %s | %d | %s | %d | %s |" % (name, h["item_count"], h["total_weight"], h["runners"], h["take_mode"]))
+        h = stacks.close(name, builders[name](), meta, a.out, known)
+        print("| %s | %d | %d | %s | %d | %s |" % (name, h["item_count"], h["measured_weights"], h["total_weight"], h["runners"], h["take_mode"]))
         kind, _, lang = name.partition("-")
         matrix[kind] += [{"stack": name, "name": (lang or ("cases" if kind == "faults" else "go-rust")) + (" %d" % (r + 1) if h["runners"] > 1 else ""),
                          "runner": r} for r in range(h["runners"])]
@@ -383,6 +394,7 @@ def root(a):
         by_stack.setdefault(doc["stack"], []).extend(doc["results"])
     template = [{"id": "run", "needs": [], "definition_digest": tree_digest(commit, CI_PATHS)}]
     evidence = {"run": {"inputs": {"commit": commit}, "result": {"status": "success", "digest": stacks.digest(commit)}}}
+    known = read_weights(os.path.join(a.stacks, "known-weights.json"))
     good = True
     print("### Evaluator\n\n| node | items | result | why |\n|---|---|---|---|")
     for name in stacks.STACKS:
@@ -391,6 +403,7 @@ def root(a):
         if doc["header"]["commit"] != commit:
             raise SystemExit(name + ": the stack was made for another commit")
         ok, why = verdict(doc, by_stack.get(name, []))
+        stacks.learn(known, name, doc["chunks"], by_stack.get(name, []))
         good &= ok
         template.append({"id": name, "needs": [], "definition_digest": definition(commit, name)})
         evidence[name] = {"inputs": {"environment": environment},
@@ -404,6 +417,10 @@ def root(a):
     with open(path, "w", encoding="utf-8") as f:
         f.write(bundle)
     run(cidag, "verify", path)
+    if a.weights:   # the next run sorts by these; they are no part of the root
+        os.makedirs(os.path.dirname(a.weights) or ".", exist_ok=True)
+        with open(a.weights, "w", encoding="utf-8") as f:
+            json.dump(known, f, sort_keys=True, indent=1)
     print("\n**CI root:** `%s` (all true: %s)" % (json.loads(bundle)["ci_root"], str(good).lower()))
     if not good:
         raise SystemExit(1)
@@ -419,6 +436,7 @@ def main():
     p.add_argument("--base-is-final", action="store_true", help="local runs: use --base without looking up its run")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     p.add_argument("--fuzz", action="store_true", help="fuzz although the run is not full (pull request into main)")
+    p.add_argument("--weights", default="", help="measured weights of earlier runs, if any")
     p.add_argument("--out", required=True)
     r = sub.add_parser("run")
     r.add_argument("--stacks", required=True)
@@ -430,6 +448,7 @@ def main():
     e = sub.add_parser("root")
     e.add_argument("--stacks", required=True)
     e.add_argument("--results", required=True)
+    e.add_argument("--weights", default="", help="where the measured weights are written")
     e.add_argument("--out", required=True)
     a = ap.parse_args()
     {"plan": plan, "run": runner, "root": root}[a.cmd](a)

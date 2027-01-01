@@ -56,12 +56,38 @@ def chunk(items, runners):
     return "batch", chunks
 
 
-def close(name, items, meta, outdir):
+def per_unit(item):
+    """What a measured time is divided by: the mutants of a mutation item, whose number changes with the object; else the item."""
+    return len(item["mutants"]) if "mutants" in item else 1
+
+
+def weigh(name, items, known):
+    """Replace the estimate of every item measured before by its measured seconds; returns how many were."""
+    measured = 0
+    for item in items:
+        seconds = known.get(name, {}).get(item["id"])
+        if seconds is not None:
+            item["weight"] = round(max(0.01, seconds * per_unit(item)), 3)
+            measured += 1
+    return measured
+
+
+def learn(known, name, chunks, results):
+    """`known` updated with the times of the successful items of one stack."""
+    items = {i["id"]: i for part in chunks for i in part}
+    for r in results:
+        if r["ok"] and r["id"] in items:
+            known.setdefault(name, {})[r["id"]] = round(r["seconds"] / per_unit(items[r["id"]]), 4)
+    return known
+
+
+def close(name, items, meta, outdir, known=None):
     """Write the stack with its header, once and in one step."""
+    measured = weigh(name, items, known or {})
     total = sum(i["weight"] for i in items)
     runners = min(MAX_RUNNERS, len(items), max(1, math.ceil(total / TARGET_SECONDS))) if items else 0
     mode, chunks = chunk(items, runners)
-    header = dict(meta, schema=SCHEMA, stack=name, item_count=len(items), items_digest=digest(chunks), total_weight=round(total, 1),
+    header = dict(meta, schema=SCHEMA, stack=name, item_count=len(items), measured_weights=measured, items_digest=digest(chunks), total_weight=round(total, 1),
                   runners=runners, take_mode=mode)
     path = os.path.join(outdir, name + ".json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:

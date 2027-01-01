@@ -12,7 +12,7 @@ go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (af
 | release | push of a `v*` tag | none: always full |
 | commit | push to `feature/**` | previous commit |
 | main | push to `main` (a merged pull request) | none: always full |
-| pr (`gate.yml`) | pull request into `main` (also fuzzes) | head of `main` |
+| pr (`gate.yml`) | pull request into `main`, through `signal.yml` (also fuzzes) | head of `main` |
 | nightly | schedule on `main` | last successful nightly |
 
 A run is full when no ancestor of the base has a successful run, `.github` / `ci` changed, or a file changed that the graph does not cover and is
@@ -24,9 +24,14 @@ run every time; an empty stack is true. Heaviest items come first; the take mode
 
 ## The gate of a pull request
 
-`gate.yml` runs on `pull_request_target`: the workflow and `ci/` are those of `main`, the commit of the pull request is checked out apart
-in `subject/` and is only tested. No job of the gate has a write token, so the chunks are dealt to the runners instead of claimed. The
-differential dumpers are those of `main`. The one required check is `gate`.
+`signal.yml` runs on `pull_request` and does nothing. Its start triggers `gate.yml` of `main` (`workflow_run`; by hand:
+`gh workflow run gate.yml --ref main -f pr=N`). The workflow and `ci/` are those of `main`, the commit of the pull request is checked out
+apart in `subject/` and is only tested. No job has a write token and nothing is cached, so the chunks are dealt to the runners instead of
+claimed. The differential dumpers are those of `main`.
+
+The verdict is the check `gate` of a GitHub App on the pull request's commit, the only one the ruleset accepts. The App's client id is the
+repository variable `GATE_APP_CLIENT_ID`, its key the secret `GATE_APP_KEY` of the environment `gate`, which only `main` may use. Only the
+jobs `check` and `conclude` see the key; they run nothing of the pull request. Without the variable the gate runs and reports no check.
 
 A change of `ci/` or `.github` does not judge itself: the gate runs full with the CI of `main`, runs the fault cases against the changed
 pipeline, and runs its self-test in the `candidate` job.

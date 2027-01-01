@@ -1,0 +1,12 @@
+name: pr-signal
+# Only says that a pull request into main appeared or moved: gate.yml of main starts on it (workflow_run). It decides nothing; a pull
+# request that removes or changes this file only keeps the gate from starting, and without the gate's check nothing is merged.
+on:
+  pull_request:
+    branches: ["main"]
+permissions: {}
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"

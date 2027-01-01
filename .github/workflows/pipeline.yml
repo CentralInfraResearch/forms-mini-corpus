@@ -38,6 +38,7 @@ jobs:
       mutation: ${{ steps.plan.outputs.mutation }}
       differential: ${{ steps.plan.outputs.differential }}
       fuzz: ${{ steps.plan.outputs.fuzz }}
+      faults: ${{ steps.plan.outputs.faults }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -129,9 +130,18 @@ jobs:
     with:
       matrix: ${{ needs.plan.outputs.fuzz }}
 
+  faults:
+    needs: plan
+    if: ${{ needs.plan.outputs.faults != '[]' }}
+    permissions:
+      contents: write   # the claims are refs
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.faults }}
+
   root:
     name: evaluator and CI root
-    needs: [plan, unit, mutation, differential, fuzz]
+    needs: [plan, unit, mutation, differential, fuzz, faults]
     if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

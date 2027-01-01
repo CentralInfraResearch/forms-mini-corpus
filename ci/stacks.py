@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 
+from faults import CASES
 from planner import reach, run
 
 SCHEMA = "forms-mini/stack/1"
@@ -21,8 +22,8 @@ DIFF_OPS = {   # every library object the two dumpers call for an operation
                   "rust:canonical/canonical_bytes().", "rust:canonical/canonical_digest()."),
     "numeric": ("go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token()."),
 }
-KINDS = ("unit", "mutation", "differential", "fuzz")
-STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust")
+KINDS = ("unit", "mutation", "differential", "fuzz", "faults")
+STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust", "faults")
 
 
 def digest(value):
@@ -137,6 +138,11 @@ def fuzz(lang, wanted):
     """The fuzz targets of a language; empty when this run does not fuzz."""
     return [{"id": lang + ":" + t, "weight": FUZZ_SECONDS, "target": t, "seconds": FUZZ_SECONDS}
             for t in ("canonical", "numeric")] if wanted else []
+
+
+def faults(full):
+    """The negative tests of the pipeline itself (faults.py): all of them on a full run, none otherwise."""
+    return [{"id": name, "weight": 60, "case": name} for name in CASES] if full else []
 
 
 def check_ops(objects):

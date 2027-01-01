@@ -17,6 +17,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
+import faults  # noqa: E402
 import planner  # noqa: E402
 import stacks  # noqa: E402
 from planner import run  # noqa: E402
@@ -87,6 +88,7 @@ def plan(a):
         "differential": lambda: stacks.differential(hit, everything),
         "fuzz-go": lambda: stacks.fuzz("go", fuzzing),
         "fuzz-rust": lambda: stacks.fuzz("rust", fuzzing),
+        "faults": lambda: stacks.faults(full),
     }
     matrix = {kind: [] for kind in stacks.KINDS}   # one group per test kind in the Actions sidebar
     print("### Plan: %s (%s), %d of %d objects affected, base %s" % (meta["mode"], meta["reason"] or "diff", len(hit), len(head_graph), base or "-"))
@@ -95,7 +97,8 @@ def plan(a):
         h = stacks.close(name, builders[name](), meta, a.out)
         print("| %s | %d | %s | %d | %s |" % (name, h["item_count"], h["total_weight"], h["runners"], h["take_mode"]))
         kind, _, lang = name.partition("-")
-        matrix[kind] += [{"stack": name, "name": (lang or "go-rust") + (" %d" % (r + 1) if h["runners"] > 1 else ""), "runner": r} for r in range(h["runners"])]
+        matrix[kind] += [{"stack": name, "name": (lang or ("cases" if kind == "faults" else "go-rust")) + (" %d" % (r + 1) if h["runners"] > 1 else ""),
+                         "runner": r} for r in range(h["runners"])]
     with open(os.path.join(a.out, "hit.json"), "w", encoding="utf-8") as f:
         json.dump(hit, f)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -267,6 +270,8 @@ class Executor:
 
     def __call__(self, item):
         """(ok, detail) of one item."""
+        if self.stack == "faults":
+            return faults.run_case(item["case"])
         rust = os.path.join(ROOT, "rust")
         if self.stack == "unit-go":
             return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], "./go"], want="--- PASS: %s" % item["test"])

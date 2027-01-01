@@ -1,10 +1,12 @@
 """The decisions of the Planner, the stacks and the evaluator, without any toolchain."""
 import os
+import shutil
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import faults  # noqa: E402
 import pipeline  # noqa: E402
 import planner  # noqa: E402
 import stacks  # noqa: E402
@@ -35,6 +37,22 @@ class Planner(unittest.TestCase):
     def test_a_removed_test_takes_what_it_used_to_reach(self):
         head = {k: v for k, v in self.base.items() if k != "u"}
         self.assertEqual(planner.affected(head, self.base), ["b"])
+
+
+class Faults(unittest.TestCase):
+    def test_every_anchor_is_still_in_the_tree(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, (edits, expected) in faults.CASES.items():
+                for path, _, _ in edits:
+                    target = os.path.join(d, name, path)
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    shutil.copy(os.path.join(faults.ROOT, path), target)
+                faults.apply(os.path.join(d, name), edits)
+                self.assertTrue(not edits or any(marker for marker in expected.values()), name)
+
+    def test_faults_run_on_full_runs_only(self):
+        self.assertEqual(stacks.faults(False), [])
+        self.assertEqual(len(stacks.faults(True)), len(faults.CASES))
 
 
 class Outside(unittest.TestCase):

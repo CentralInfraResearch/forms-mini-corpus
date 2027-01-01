@@ -24,6 +24,9 @@ run every time; an empty stack is true. Heaviest items come first; the take mode
 Mutation tests are selected by the DAG: the mutants of an object run with the tests that reach it (all tests when the DAG knows none).
 A mutant that survives them is measured again with every test, so a missing edge costs time, not a wrong verdict.
 
+`faults` is the negative test of the pipeline itself (`faults.py`): on every full run it puts known faults into a copy of the tree and
+wants the right stack false (and altered results, bundle and stack detected). On other runs its stack is empty.
+
 Root: one node per stack (test definition digest, environment digest, true/false) and a `run` node with the commit. Object counts, runner
 counts and selection are not part of it. The root shows that the data is consistent, **not** that anything ran: it is not signed yet.
 

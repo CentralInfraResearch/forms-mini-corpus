@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import pipeline  # noqa: E402
 import stacks  # noqa: E402
+from planner import changed_lines  # noqa: E402
 
 ROOT, HERE = pipeline.ROOT, pipeline.HERE
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "forms-mini-ci")
@@ -28,20 +29,6 @@ def command(cmd, cwd=ROOT, env=None):
     if p.returncode and re.search(r"no such (sub)?command|is not installed", out):
         return None, out.strip().splitlines()[0]
     return p.returncode, out
-
-
-def changed_lines(diff):
-    """{file: new line numbers} of a `git diff -U0`."""
-    files, name = {}, None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            name = line[6:] if line.startswith("+++ b/") else None
-        elif name and line.startswith("@@"):
-            start, _, count = line.split("+")[1].split(" ")[0].partition(",")
-            lines = set(range(int(start), int(start) + int(count or 1)))
-            if lines:
-                files.setdefault(name, set()).update(lines)
-    return files
 
 
 def go_coverage(profile, module="formsmini/"):
@@ -240,7 +227,7 @@ def local(a):
             env["SUBJECT"] = tree
             out, results, remote = (os.path.join(d, n) for n in ("stacks", "results", "queue.git"))
             tool = [sys.executable, os.path.join(HERE, "ci", "pipeline.py")]
-            subprocess.run([*tool, "plan", "--mode", "commit", "--base", base, "--base-is-final", "--static", "--out", out,
+            subprocess.run([*tool, "plan", "--mode", "commit", "--base", base, "--base-is-final", "--static", "--trust-extractor", "--out", out,
                             "--skip", ",".join(skip)], env=env, check=True)
             for name in stacks.STACKS:
                 with open(os.path.join(out, name + ".json"), encoding="utf-8") as f:

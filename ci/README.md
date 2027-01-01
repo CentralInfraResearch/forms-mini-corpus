@@ -89,3 +89,14 @@ Coverage must be strictly above 90 %. A value below `ci/coverage-baseline.json` 
 not a failure: what is covered but not checked is caught by the mutation gate. Thresholds and the dependency policy are those of the CI
 that judges. Each gate has a fault case that turns it red; for `supply` the case bans a crate, which shows that the tool's
 refusal arrives, not that an advisory would be found.
+
+## Completeness and the extractors
+
+The planner runs where code of the tree under test runs, so the evaluator does not take its stacks on trust (`completeness.py`): from
+the base it establishes the scope itself and lists, without the graph, what must at least be there - on a full run every test function,
+mutant and item; on a diff the test functions and mutants of the changed lines and what follows from the changed files. Anything
+missing makes the `completeness` node false. A tree with a `build.rs` or `.cargo/` is refused: listing its mutants would run it.
+
+A pull request or nightly run narrows only with extractors that pass the probes of cic-primitive-forms (`qualify.py`,
+`qualify_rust.py`); otherwise it runs full. Commit feedback and the local command skip the probes: they are advisory.
+

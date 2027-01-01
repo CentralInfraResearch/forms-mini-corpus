@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import completeness  # noqa: E402
 import faults  # noqa: E402
 import feedback  # noqa: E402
 import pipeline  # noqa: E402
@@ -140,6 +141,36 @@ class Quality(unittest.TestCase):
         self.assertEqual(quality.supply({"go/node.go"}, False), [])
         self.assertEqual(len(quality.supply({"rust/Cargo.lock"}, False)), 2)
         self.assertEqual(len(quality.supply(set(), True)), 2)
+
+
+class Completeness(unittest.TestCase):
+    def docs(self, **items):
+        return {name.replace("_", "-"): {"chunks": [got]} for name, got in items.items()}
+
+    def test_test_functions_and_their_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            for path, text in (("go/a_test.go", "func TestMain(m *testing.M) {}\nfunc TestA(t *testing.T) {\n\tx()\n}\nfunc helper() {}\n"),
+                               ("rust/tests/t.rs", "#[test]\n#[ignore]\nfn probe() {\n    f();\n}\n"),
+                               ("rust/src/m.rs", "mod tests {\n    #[test]\n    fn inner() {\n        g();\n    }\n}\n")):
+                os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+                with open(os.path.join(d, path), "w", encoding="utf-8") as f:
+                    f.write(text)
+            found = completeness.tests(d, ["go/a_test.go", "rust/tests/t.rs", "rust/src/m.rs"])
+        self.assertEqual([(t[0], t[1], t[2], t[4], t[5]) for t in found],
+                         [("go", None, "TestA", 2, 4), ("rust", "t", "probe", 3, 5), ("rust", None, "inner", 3, 5)])
+        have = self.docs(unit_go=[{"test": "TestA"}], unit_rust=[{"target": "t", "test": "probe"}, {"target": None, "test": "m::tests::inner"}])
+        self.assertEqual(completeness.missing_tests(found, have), [])
+        self.assertEqual(len(completeness.missing_tests(found, self.docs(unit_go=[], unit_rust=[]))), 3)
+
+    def test_a_missing_mutant_and_a_changed_item_are_seen(self):
+        doc = {"chunks": [[{"id": "o", "mutants": ["m1"]}]]}
+        self.assertEqual(len(completeness.missing_mutants("go", [("m1", "a", 1), ("m2", "a", 2)], doc)), 1)
+        item = {"id": "lint:gofmt", "tool": "gofmt", "weight": 1}
+        self.assertEqual(completeness.missing_items("lint", [item], {"chunks": [[dict(item, weight=9)]]}), [])
+        self.assertEqual(len(completeness.missing_items("lint", [item], {"chunks": [[dict(item, tool="go-vet")]]})), 1)
+
+    def test_a_tree_that_would_run_while_listed_is_refused(self):
+        self.assertIn("without running", completeness.check("/nowhere", ["rust/build.rs"], {}, "pr", False, False, {})[0])
 
 
 class Gate(unittest.TestCase):

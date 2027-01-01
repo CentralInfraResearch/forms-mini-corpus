@@ -76,6 +76,21 @@ class Feedback(unittest.TestCase):
         lcov = "SF:/x/rust/src/a.rs\nDA:1,0\nDA:2,3\nend_of_record\n"
         self.assertEqual(feedback.lcov_coverage(lcov, "/x"), {"rust/src/a.rs": {1: False, 2: True}})
 
+    def test_the_report_of_a_failing_stack(self):
+        with tempfile.TemporaryDirectory() as d:
+            made, results = os.path.join(d, "stacks"), os.path.join(d, "results")
+            os.makedirs(made)
+            os.makedirs(results)
+            for name in stacks.STACKS:
+                items = [{"id": "t1", "weight": 1}] if name == "unit-go" else []
+                stacks.close(name, items, {"commit": "c", "base": "b", "reason": ""}, made)
+            with open(os.path.join(results, "unit-go-0.json"), "w", encoding="utf-8") as f:
+                json.dump({"stack": "unit-go", "results": [{"id": "t1", "ok": False, "detail": "boom"}]}, f)
+            failed, text = feedback.report(made, results)
+        self.assertEqual(failed, ["unit-go"])
+        self.assertIn("| unit-go | 1 | FAIL |", text)
+        self.assertIn("boom", text)
+
     def test_the_same_failure_is_said_once(self):
         bad = [{"id": "a", "detail": "x"}, {"id": "b", "detail": "x"}, {"id": "c", "detail": "y"}]
         got = feedback.blocks("mutation-go", bad)

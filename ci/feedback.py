@@ -135,8 +135,8 @@ def report(stack_dir, results_dir, skipped=()):
         if state == "FAIL":
             bad = [r for r in by_stack.get(name, []) if not r["ok"]]
             failed.append((name, blocks(name, bad) or ["**%s**: %s" % (name, why)]))
-    for _, blocks in failed:
-        text += [""] + blocks
+    for _, said in failed:
+        text += [""] + said
     return [n for n, _ in failed], "\n".join(text)
 
 

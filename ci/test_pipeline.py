@@ -143,6 +143,12 @@ class Quality(unittest.TestCase):
         self.assertEqual(len(quality.supply(set(), True)), 2)
 
 
+class Queue(unittest.TestCase):
+    def test_a_single_take_holds_no_item_ahead(self):
+        self.assertEqual(pipeline.depth("single", 1), 1)
+        self.assertEqual(pipeline.depth("batch", 4), 8)
+
+
 class SecondEngine(unittest.TestCase):
     def report(self, escaped, total=3, errors=0):
         return {"stats": {"totalMutantsCount": total, "errorCount": errors},

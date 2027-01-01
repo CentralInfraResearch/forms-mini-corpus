@@ -174,6 +174,13 @@ class Claims:
         raise RuntimeError("claim push failed: " + p.stderr[-500:])
 
 
+def depth(take_mode, slots):
+    """How many claimed items a runner holds. Batches are fetched ahead so that no slot idles; single takes are for long items,
+    and holding a second one would keep it from an idle runner.
+    """
+    return slots if take_mode == "single" else 2 * slots
+
+
 def check(cmd, cwd=ROOT, env=None, want=None):
     """(ok, detail) of a test command; `want` must appear in the output, so that running nothing is not a pass."""
     p = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, **(env or {})), capture_output=True, text=True)
@@ -412,7 +419,7 @@ def runner(a):
     source, running, results, more = taken(), set(), [], True
     with cf.ThreadPoolExecutor(execute.slots) as pool:
         while more or running:
-            while more and len(running) < 2 * execute.slots:
+            while more and len(running) < depth(header["take_mode"], execute.slots):
                 part = next(source, None)
                 if part is None:
                     more = False

@@ -65,10 +65,10 @@ def scope(mode, candidate, final, repo):
     """
     head = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
     base = None
-    if mode not in ("full", "release"):
+    if mode != "full":
         workflows = ("pipeline.yml", "commit.yml") if mode == "commit" else ("pipeline.yml",)
         base = candidate if final else (find_base(candidate, repo, workflows) if candidate else None)
-    reason = {"full": "manual full run", "release": "release"}.get(mode) or (None if base else "no ancestor with a successful root")
+    reason = "manual full run" if mode == "full" else (None if base else "no ancestor with a successful root")
     if base and tree_digest(base, CI_PATHS) != tree_digest(head, CI_PATHS):
         reason = "the CI itself changed"
     changed_files = set()
@@ -536,7 +536,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("plan")
-    p.add_argument("--mode", choices=("full", "release", "commit", "pr", "nightly"), required=True)
+    p.add_argument("--mode", choices=("full", "commit", "pr", "nightly"), required=True)
     p.add_argument("--base", default="", help="the base candidate of the mode")
     p.add_argument("--base-is-final", action="store_true", help="local runs: use --base without looking up its run")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
@@ -556,7 +556,7 @@ def main():
     e = sub.add_parser("root")
     e.add_argument("--stacks", required=True)
     e.add_argument("--results", required=True)
-    e.add_argument("--mode", choices=("full", "release", "pr", "nightly"), default="full", help="default: the strictest check")
+    e.add_argument("--mode", choices=("full", "pr", "nightly"), default="full", help="default: the strictest check")
     e.add_argument("--base", default="")
     e.add_argument("--base-is-final", action="store_true")
     e.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))

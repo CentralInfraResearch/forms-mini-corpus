@@ -9,7 +9,7 @@ go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (af
 | Mode | Trigger | Base |
 |---|---|---|
 | full | started by hand | none |
-| release | push of a `v*` tag | none: always full |
+| release | push of a `v*` tag | no test runs: `release.yml` checks what already ran (see Release) |
 | commit (`commit.yml`, advisory) | push to any branch but `main` | nearest ancestor with a successful commit or main run |
 | main | push to `main` (a merged pull request) | none: always full |
 | pr (`gate.yml`) | pull request into `main`, through `signal.yml` (also fuzzes) | head of `main` |
@@ -108,3 +108,12 @@ A nightly narrows the tests to the change since the last successful nightly, and
 fault case, every fuzz target for ten minutes (two shards of five) with the corpus kept between nights, fresh advisory databases, and a second mutation
 engine (`go-mutesting`, stack `mutesting`) whose survivors fail the run unless listed in `ci/equivalent-mutants.json` with a reason.
 By hand: `gh workflow run pipeline.yml -f mode=nightly`.
+
+## Release
+
+A `v*` tag runs no test (`release.yml`, `release.py`). It releases a commit only when all of this holds: it is on `main`; a full run of
+exactly this commit on `main` succeeded, its CI root is complete, all true, recomputes with `cidag` and carries GitHub's attestation
+from `pipeline.yml`; the same manifests were scanned within 24 hours; no input broke a fuzz target on this commit or in the last
+nightly. To ask before tagging: `gh workflow run release.yml -f commit=<sha>`. The CI root artifact is kept 90 days, so an older commit
+cannot be released.
+

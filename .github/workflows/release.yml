@@ -1,0 +1,44 @@
+name: release
+# A tag runs no test: it checks that what CI already did for the tagged commit still holds (ci/release.py).
+# By hand, to ask before tagging: gh workflow run release.yml -f commit=<sha>
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: the commit to check
+        required: true
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+env:
+  GO_VERSION: "1.26.12"
+  PYTHONDONTWRITEBYTECODE: "1"
+jobs:
+  check:
+    name: release check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: ./.github/actions/components
+      - name: Tool, cidag (CIC_Relay)
+        run: |
+          (cd "$RELAY" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/cidag" ./tools/cidag)
+          echo "CIDAG=$RUNNER_TEMP/cidag" >> "$GITHUB_ENV"
+      - name: The five conditions of a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          set -o pipefail
+          python3 ci/release.py --commit "$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"

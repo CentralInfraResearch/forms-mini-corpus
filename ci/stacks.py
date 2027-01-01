@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 
-from planner import run
+from planner import reach, run
 
 SCHEMA = "forms-mini/stack/1"
 MAX_RUNNERS = 4
@@ -116,7 +116,14 @@ def mutation(lang, mutants, objects, hit, changed_files, everything):
         owner = min(holders)[1] if holders else "file:" + file
         if everything or owner in hit or (not holders and file in changed_files):
             groups.setdefault(owner, []).append(ident)
-    return [{"id": k, "weight": len(v) * seconds, "mutants": sorted(v)} for k, v in groups.items()]
+    return [{"id": k, "weight": len(v) * seconds, "mutants": sorted(v), "tests": reaching(lang, objects, k)} for k, v in groups.items()]
+
+
+def reaching(lang, objects, ident):
+    """The tests the DAG says reach an object: what its mutants are measured with. Empty means the DAG knows none (or the mutants are
+    in no object): then every test runs."""
+    return [{k: v for k, v in t.items() if k in ("target", "test")}
+            for t in unit(lang, objects, objects) if ident in reach(objects, [t["id"]])]
 
 
 def differential(hit, everything):

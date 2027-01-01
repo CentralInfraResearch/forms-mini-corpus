@@ -21,6 +21,9 @@ Stacks: `unit-go`, `unit-rust`, `mutation-go`, `mutation-rust`, `differential`, 
 run every time; an empty stack is true. Heaviest items come first; the take mode is `single`, `fixed` (dealt, no coordination) or `batch`
 (claimed through create-only git refs, shrinking chunks). A runner claims ahead of its executors.
 
+Mutation tests are selected by the DAG: the mutants of an object run with the tests that reach it (all tests when the DAG knows none).
+A mutant that survives them is measured again with every test, so a missing edge costs time, not a wrong verdict.
+
 Root: one node per stack (test definition digest, environment digest, true/false) and a `run` node with the commit. Object counts, runner
 counts and selection are not part of it. The root shows that the data is consistent, **not** that anything ran: it is not signed yet.
 

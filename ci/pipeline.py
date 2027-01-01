@@ -158,10 +158,19 @@ def inputs(op, batch, count):
     return ["".join(r.choice("-+0123456789" * 3 + ".e_ x") for _ in range(r.randrange(20))) for _ in range(count)]
 
 
+def selection(tests):
+    """The cargo-mutants arguments that run exactly these Rust tests; none for an empty list (every test)."""
+    if not tests:
+        return []
+    targets = sorted({t["target"] or "" for t in tests})
+    flags = [a for t in targets for a in (["--test", t] if t else ["--lib"])]
+    return ["--", *flags, "--", "--exact", *sorted({t["test"] for t in tests})]
+
+
 class Executor:
     """The runner side of one stack kind: prepare once, then run items."""
 
-    def __init__(self, stack, tmp):
+    def __init__(self, stack, tmp, items):
         self.stack, self.tmp = stack, tmp
         self.cpu = os.cpu_count() or 2
         self.slots = self.cpu if stack in ("unit-go", "differential") else 1
@@ -178,18 +187,55 @@ class Executor:
             run("cargo", "build", "--locked", "--release", "--example", "diffdump", cwd=rust)
             target = os.environ.get("CARGO_TARGET_DIR", os.path.join(rust, "target"))
             self.rust_dump = os.path.join(target, "release", "examples", "diffdump")
-        if stack.startswith("mutation-"):
-            if stack == "mutation-go":
-                cmd = [os.environ["OBJMUTEXEC"], "serve", "--root", ".", "--jobs", str(self.cpu), "--tests", "covering", "--include", "go/*.go"]
-                cwd = ROOT
-            else:
-                cmd = [sys.executable, os.path.join(os.environ["RELAY"], "scripts", "objmutexec_rust.py"), "serve", "--root", "."]
-                cwd = rust
-            self.session = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                            env=dict(os.environ, CIC_FORMS_ROOT=ROOT))
-            self._answer()                      # prepared
-            self._send({"compute": True})
-            self._answer()                      # ready
+        if stack == "mutation-go":
+            self._go_session(items)
+        if stack == "mutation-rust":
+            self._rust_session()
+
+    def _go_session(self, items):
+        """The Relay executor, given the teams of tests from the DAG instead of its own coverage measurement."""
+        cmd = [os.environ["OBJMUTEXEC"], "serve", "--root", ".", "--jobs", str(self.cpu), "--tests", "covering", "--include", "go/*.go"]
+        self.session = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        prepared = self._answer()
+        package = {m["id"]: m["package"] for m in prepared["mutants"]}
+        everything = sorted({t["test"] for item in items for t in item["tests"]} |
+                            set(run("go", "test", "-list", "^Test", "./go", cwd=ROOT).split("\n")[:-2]))
+        tests, covering = [], {}
+        for item in items:
+            names = [t["test"] for t in item["tests"]] or everything
+            for mutant in item["mutants"]:
+                for name in names:
+                    key = [package[mutant], name]
+                    if key not in tests:
+                        tests.append(key)
+                    covering.setdefault(mutant, []).append(tests.index(key))
+        slowest = 0
+        for name in sorted(set(package.values())):
+            self._send({"control": name})
+            control = self._answer()
+            if not control["passed"]:
+                raise RuntimeError("the tests of %s do not pass unmutated" % name)
+            slowest = max(slowest, control["second_ns"])
+        timeout_ms = max(10_000, 5 * slowest // 1_000_000)   # go-mutants' rule
+        self._send({"shared": {"prepared_digest": prepared["prepared_digest"], "tests": tests, "covering": covering,
+                               "timeout_ms": timeout_ms}})
+        self._answer()
+
+    def _rust_session(self):
+        """The Relay cargo-mutants session in this process, with a test filter appended to its mutant runs."""
+        sys.path.insert(0, os.path.join(os.environ["RELAY"], "scripts"))
+        import objmutexec_rust as relay
+
+        class Selected(relay.Session):
+            selection = []
+
+            def _run(self, args, what):
+                return super()._run(args + self.selection if "-F" in args else args, what)
+
+        os.environ["CIC_FORMS_ROOT"] = ROOT
+        self.rust = Selected(os.path.join(ROOT, "rust"))
+        self.rust.prepare()
+        self.rust.compute()
 
     def _send(self, obj):
         self.session.stdin.write(json.dumps(obj) + "\n")
@@ -200,6 +246,24 @@ class Executor:
         if not line:
             raise RuntimeError("the mutation executor ended without an answer")
         return json.loads(line)
+
+    def _mutate_go(self, item):
+        self._send({"task": item["id"], "mutants": item["mutants"]})
+        return self._answer()
+
+    def _mutate_rust(self, item):
+        """The selected tests first; a survivor is measured again with every test."""
+        self.rust.selection = selection(item["tests"])
+        answer = self.rust.measure(item["id"], item["mutants"])
+        lived = [v["id"] for v in answer.get("mutants", []) if v["status"] == "LIVED"]
+        if lived and self.rust.selection:
+            self.rust.selection = []
+            again = self.rust.measure(item["id"], lived)
+            if again.get("error"):
+                return again
+            wide = {v["id"]: dict(v, widened=True) for v in again["mutants"]}
+            answer["mutants"] = [wide.get(v["id"], v) for v in answer["mutants"]]
+        return answer
 
     def __call__(self, item):
         """(ok, detail) of one item."""
@@ -225,13 +289,14 @@ class Executor:
         if self.stack == "fuzz-rust":
             return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", item["target"], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
         with self.lock:
-            self._send({"task": item["id"], "mutants": item["mutants"]})
-            answer = self._answer()
+            answer = self._mutate_go(item) if self.stack == "mutation-go" else self._mutate_rust(item)
         if answer.get("error"):
             return False, answer["error"]
         got = {v["id"]: v["status"] for v in answer["mutants"]}
         bad = {i[:12]: got.get(i, "MISSING") for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
-        return not bad, "" if not bad else "not killed: %s" % bad
+        how = "%d mutants, %s selected tests, %d widened" % (
+            len(item["mutants"]), len(item["tests"]) or "no", sum(bool(v.get("widened")) for v in answer["mutants"]))
+        return not bad, how if not bad else "%s, not killed: %s" % (how, bad)
 
 
 def runner(a):
@@ -243,7 +308,7 @@ def runner(a):
         raise SystemExit("the stack does not match its header")
     claims = Claims(a.remote, a.namespace, os.environ.pop("QUEUE_TOKEN", None))
     tmp = tempfile.mkdtemp()
-    execute = Executor(a.stack, tmp)
+    execute = Executor(a.stack, tmp, [i for part in chunks for i in part])
 
     def taken():
         for n, part in enumerate(chunks):

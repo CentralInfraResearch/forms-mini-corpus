@@ -89,13 +89,26 @@ class Stacks(unittest.TestCase):
         self.assertEqual((item["target"], item["test"]), (None, "canonical::tests::probe"))
 
     def test_a_mutant_in_no_object_runs_when_everything_is_affected(self):
-        objects = {"go:a": {"file": "go/a.go", "line": 10, "end_line": 20, "test": False}}
+        objects = {"go:a": {"lang": "go", "file": "go/a.go", "line": 10, "end_line": 20, "test": False, "entry": False, "deps": []}}
         mutants = [("in", "go/a.go", 12), ("outside", "go/a.go", 99)]
         scheduled = lambda hit, files, everything: sorted(
             m for i in stacks.mutation("go", mutants, objects, hit, files, everything) for m in i["mutants"])
         self.assertEqual(scheduled(["go:a"], set(), True), ["in", "outside"])
         self.assertEqual(scheduled(["go:a"], set(), False), ["in"])
         self.assertEqual(scheduled([], {"go/a.go"}, False), ["outside"])
+
+    def test_the_dag_selects_the_tests_of_a_mutant(self):
+        def o(line, deps=(), test=False):
+            return {"lang": "go", "file": "go/a.go", "line": line, "end_line": line + 5, "deps": list(deps), "test": test, "entry": test}
+        objects = {"go:p.a": o(10), "go:p.b": o(20), "go:p.TestA": o(30, ["go:p.a"], True), "go:p.TestB": o(40, ["go:p.b"], True)}
+        items = stacks.mutation("go", [("m1", "go/a.go", 12), ("m2", "go/a.go", 99)], objects, list(objects), set(), True)
+        tests = {i["id"]: [t["test"] for t in i["tests"]] for i in items}
+        self.assertEqual(tests, {"go:p.a": ["TestA"], "file:go/a.go": []})
+
+    def test_the_rust_selection_arguments(self):
+        self.assertEqual(pipeline.selection([]), [])
+        self.assertEqual(pipeline.selection([{"target": "node", "test": "same"}, {"target": None, "test": "m::t"}]),
+                         ["--", "--lib", "--test", "node", "--", "--exact", "m::t", "same"])
 
     def test_the_digest_side_of_an_operation_selects_it_too(self):
         items = stacks.differential(["go:formsmini/go.CanonicalDigest"], False)

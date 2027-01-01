@@ -1,0 +1,18 @@
+name: components
+description: The CI components of CIC_Relay and cic-primitive-forms at pinned commits, outside the workspace. Sets RELAY and FORMS.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        fetch() {
+          git init -q "$RUNNER_TEMP/$1"
+          git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "https://github.com/$2" "$3"
+          git -C "$RUNNER_TEMP/$1" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$3"
+        }
+        fetch relay CentralInfraCore/CIC_Relay 27c358058b0f8b7b1038049810ee2511b54fddab
+        fetch forms CentralInfraCore/cic-primitive-forms 4dff9aa41128aa535b482f611d7ff46cd712b278
+        echo "RELAY=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
+        echo "FORMS=$RUNNER_TEMP/forms" >> "$GITHUB_ENV"

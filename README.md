@@ -12,11 +12,15 @@ Two groups of peer modules, each checked against vectors both languages share:
 
 The groups share the node type, so a narrowing can be checked both for leaving a group out and for propagating through the shared module.
 
-- Go: `cd go && go test ./...`
+- Go: `go test ./...` (the module root is the repository root, so a mutation workspace also holds `testdata/`)
 - Rust: `cd rust && cargo test`
 - Rust mutation: `cd rust && CIC_FORMS_ROOT=$PWD/.. cargo mutants -o /tmp/mini-mutants`
 - Regenerate the extracted sources: `python3 extract.py <cic-primitive-forms clone> [rev]` (the source commit is recorded in `SOURCE`;
   the tests are written for this corpus and are not overwritten)
+
+## CI
+
+Planner-driven pipeline, see [`ci/README.md`](ci/README.md).
 
 ## What differs from the original
 
@@ -27,3 +31,7 @@ The groups share the node type, so a narrowing can be checked both for leaving a
 ## Licence
 
 Apache-2.0, as the source. See [`LICENSE`](LICENSE).
+
+Pushes to `feature/**` are measured against the previous commit with a successful run.
+
+The pipeline of this repository is a playground: nothing here is a product gate.

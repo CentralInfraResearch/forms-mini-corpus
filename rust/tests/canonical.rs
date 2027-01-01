@@ -49,3 +49,12 @@ fn canonical_refusals() {
     let err = canonical_bytes(&dup).unwrap_err();
     assert_eq!(err.to_string(), format!("no canonical bytes: {CANONICAL_DUPLICATE_KEY}"));
 }
+
+#[test]
+fn canonical_edges() {
+    let float = || Node::new(Value::Unsupported("1.5".into()));
+    let err = canonical_bytes(&Node::map(vec![("a", float())])).unwrap_err();
+    assert_eq!(err.reason, CANONICAL_UNSUPPORTED_VALUE);
+    let s = Node::new(Value::Str("\u{1f} ".into()));
+    assert_eq!(canonical_bytes(&s).unwrap(), b"\"\\u001f \"");
+}

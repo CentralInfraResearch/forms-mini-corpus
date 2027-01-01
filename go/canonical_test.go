@@ -87,3 +87,24 @@ func TestCanonicalRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalEdges(t *testing.T) {
+	bad := &Node{Kind: KindStr, Str: "\xff"}
+	for name, n := range map[string]*Node{
+		"map key":   {Kind: KindMap, Entries: []Entry{{Key: "\xff", Value: &Node{}}}},
+		"map value": {Kind: KindMap, Entries: []Entry{{Key: "a", Value: bad}}},
+	} {
+		got, err := CanonicalBytes(n)
+		if e, ok := err.(*CanonicalError); !ok || e.Reason != CanonicalNotUTF8 || got != nil {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+		if err != nil && err.Error() != "no canonical bytes: not_utf8" {
+			t.Errorf("%s: message %q", name, err)
+		}
+	}
+	// the space is the first character that is not escaped
+	got, err := CanonicalBytes(&Node{Kind: KindStr, Str: "\x1f "})
+	if err != nil || string(got) != `"\u001f "` {
+		t.Errorf("boundary: %q %v", got, err)
+	}
+}

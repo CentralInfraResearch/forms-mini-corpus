@@ -83,18 +83,19 @@ def plan(a):
         "fuzz-go": lambda: stacks.fuzz("go", fuzzing),
         "fuzz-rust": lambda: stacks.fuzz("rust", fuzzing),
     }
-    matrix = []
+    matrix = {kind: [] for kind in stacks.KINDS}   # one group per test kind in the Actions sidebar
     print("### Plan: %s (%s), %d of %d objects affected, base %s" % (meta["mode"], meta["reason"] or "diff", len(hit), len(head_graph), base or "-"))
     print("\n| stack | items | weight | runners | take |\n|---|---|---|---|---|")
     for name in stacks.STACKS:
         h = stacks.close(name, builders[name](), meta, a.out)
         print("| %s | %d | %s | %d | %s |" % (name, h["item_count"], h["total_weight"], h["runners"], h["take_mode"]))
-        matrix += [{"stack": name, "kind": name.split("-")[0], "runner": r} for r in range(h["runners"])]
+        kind, _, lang = name.partition("-")
+        matrix[kind] += [{"stack": name, "name": "%s / %d" % (lang, r) if lang else str(r), "runner": r} for r in range(h["runners"])]
     with open(os.path.join(a.out, "hit.json"), "w", encoding="utf-8") as f:
         json.dump(hit, f)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write("matrix=%s\n" % json.dumps(matrix))
+            f.write("".join("%s=%s\n" % (kind, json.dumps(entries)) for kind, entries in matrix.items()))
 
 
 class Claims:

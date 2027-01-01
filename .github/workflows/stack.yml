@@ -1,0 +1,77 @@
+name: stack
+# The runners of one test kind, called by pipeline.yml so that the Actions sidebar groups them under the kind.
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        type: string
+        required: true
+permissions:
+  contents: read
+env:
+  GO_VERSION: "1.26.12"
+  GO_MUTANTS: github.com/P4suta/go-mutants/cmd/go-mutants@v0.0.0-20261021125843-e9c9682eed15
+  RUST_TOOLCHAIN: "1.99.1"
+  FUZZ_NIGHTLY: nightly-2026-10-17
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  NAMESPACE: pq/${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  run:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # the claims are refs; only the claim push gets the token
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: stacks
+          path: ${{ runner.temp }}/stacks
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Components
+        if: ${{ startsWith(matrix.stack, 'mutation-') }}
+        uses: ./.github/actions/components
+      - name: Tool, objmutexec
+        if: ${{ matrix.stack == 'mutation-go' }}
+        run: |
+          (cd "$RELAY/tools/objmutexec" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/objmutexec" .)
+          echo "OBJMUTEXEC=$RUNNER_TEMP/objmutexec" >> "$GITHUB_ENV"
+      - if: ${{ matrix.stack == 'mutation-rust' }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Fuzz toolchain
+        if: ${{ matrix.stack == 'fuzz-rust' }}
+        run: rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal
+      - if: ${{ matrix.stack == 'fuzz-rust' }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Take from the stack until it is empty
+        env:
+          QUEUE_TOKEN: ${{ github.token }}
+        run: >
+          python3 ci/pipeline.py run --stacks "$RUNNER_TEMP/stacks" --stack ${{ matrix.stack }} --runner ${{ matrix.runner }}
+          --namespace "$NAMESPACE" --out "$RUNNER_TEMP/results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: results-${{ matrix.stack }}-${{ matrix.runner }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn

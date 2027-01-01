@@ -21,6 +21,7 @@ DIFF_OPS = {   # every library object the two dumpers call for an operation
                   "rust:canonical/canonical_bytes().", "rust:canonical/canonical_digest()."),
     "numeric": ("go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token()."),
 }
+KINDS = ("unit", "mutation", "differential", "fuzz")
 STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust")
 
 

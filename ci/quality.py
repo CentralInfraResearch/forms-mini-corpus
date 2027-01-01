@@ -11,22 +11,15 @@ import subprocess
 import sys
 from fractions import Fraction
 
+import project
+
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STACKS = ("lint", "coverage", "seeded", "supply", "mutesting")
-STATICCHECK_CHECKS = "all,-ST1000,-ST1003,-ST1016,-ST1020,-ST1021,-ST1022"   # the defaults, so that the tree cannot narrow them
-# name: (directory, command, whether any output is a finding)
-LINTS = {
-    "gofmt": (".", ["gofmt", "-l", "go", "ci"], True),
-    "go-vet": (".", ["go", "vet", "./go/...", "./ci/..."], False),
-    "staticcheck": (".", ["staticcheck", "-checks=" + STATICCHECK_CHECKS, "./go/...", "./ci/..."], False),
-    "deadcode": (".", ["deadcode", "-test", "./go/...", "./ci/..."], True),
-    "rustfmt": ("rust", ["cargo", "fmt", "--check"], False),
-    "clippy": ("rust", ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], False),
-}
-SEEDED_FILES = ("go/canonical.go", "rust/src/canonical.rs")   # the files whose Forms defects apply here; one that no longer does fails
+STACKS = ("lint", "coverage", "seeded", "supply", "mutesting", "checks")
+LINTS = project.CONF["lints"]                  # name: cwd, cmd, and whether any output is a finding
+SEEDED_FILES = project.CONF["seeded_files"]    # the files whose Forms defects apply here (null: all); one that no longer does fails
 GOBRANCH_TOOLCHAIN = "go1.27.2"
 RUSTBRANCH_TOOLCHAIN = "nightly-2026-10-17"
-MANIFEST_FILES = ("go.mod", "go.sum", "rust/Cargo.toml", "rust/Cargo.lock")
+MANIFEST_FILES = project.CONF["manifests"]
 
 
 def lint():
@@ -43,7 +36,7 @@ def defects():
     import seeded_defects
 
     rows = [(d[0], d[1], "%s/%s" % (d[0], d[2]), d[3]) for d in seeded_defects.DEFECTS]
-    return [r for r in rows if r[2] in SEEDED_FILES]
+    return [r for r in rows if SEEDED_FILES is None or r[2] in SEEDED_FILES]
 
 
 def seeded(found, changed_files, everything):
@@ -64,6 +57,18 @@ def mutesting(mode):
     return [{"id": "mutesting:go", "weight": 60, "lang": "go"}] if mode == "nightly" else []
 
 
+def checks(changed_files, everything):
+    """The declared commands of the project: all of them when everything runs, else those whose paths changed (none declared: always)."""
+    return [{"id": "check:" + c["id"], "weight": c.get("weight", 30), "run": c["run"], "cwd": c.get("cwd", ".")}
+            for c in project.CONF["checks"]
+            if everything or not c.get("paths") or any(f.startswith(tuple(c["paths"])) for f in changed_files)]
+
+
+def run_check(item, root):
+    code, out = command(["bash", "-euo", "pipefail", "-c", item["run"]], os.path.join(root, item["cwd"]))
+    return code == 0, "" if code == 0 else out[-2000:]
+
+
 def command(cmd, cwd, env=None):
     """(returncode, output); a missing tool is a failure, never a pass."""
     try:
@@ -74,9 +79,9 @@ def command(cmd, cwd, env=None):
 
 
 def run_lint(item, root):
-    where, cmd, silent = LINTS[item["tool"]]
-    code, out = command(cmd, os.path.join(root, where))
-    ok = code == 0 and not (silent and out.strip())
+    lint = LINTS[item["tool"]]
+    code, out = command(lint["cmd"], os.path.join(root, lint["cwd"]))
+    ok = code == 0 and not (lint.get("silent") and out.strip())
     return ok, "" if ok else out[-2000:]
 
 
@@ -84,7 +89,7 @@ def run_supply(item, root):
     cmd = (["govulncheck", "./..."] if item["tool"] == "govulncheck" else
            ["cargo", "deny", "--manifest-path", "rust/Cargo.toml", "--config", os.path.join(HERE, "ci", "deny.toml"), "check",
             "advisories", "bans", "sources"])
-    code, out = command(cmd, root)
+    code, out = command(cmd, project.go_dir(root) if item["tool"] == "govulncheck" else root)
     return code == 0, "" if code == 0 else out[-2000:]
 
 
@@ -114,7 +119,7 @@ def baseline():
 def run_coverage(item, root, tmp):
     what, out = item["what"], os.path.join(tmp, item["what"] + ".out")
     if what == "line-go":
-        code, output = command(["go", "test", "-count=1", "-coverprofile=" + out, "./go"], root)
+        code, output = command(["go", "test", "-count=1", "-coverprofile=" + out, project.GO_PACKAGE], project.go_dir(root))
         if code:
             return False, output[-2000:]
         with open(out, encoding="utf-8") as f:
@@ -186,7 +191,7 @@ def run_mutesting(root, tmp):
     """go-mutesting rewrites the sources in place, so it runs in a copy."""
     tree = os.path.join(tmp, "mutesting")
     shutil.copytree(root, tree, ignore=shutil.ignore_patterns(".git", "target"))
-    code, out = command(["go", "test", "-count=1", "./go"], tree)
+    code, out = command(["go", "test", "-count=1", project.GO_PACKAGE], project.go_dir(tree))
     if code:
         return False, "the tests do not pass without a mutant: " + out[-1500:]
     where = os.path.join(tree, "go")
@@ -210,7 +215,7 @@ class Seeded:
         self.clean = {}
 
     def tests(self, lang, build_only=False):
-        cmd, where = ((["go", "test", "-count=1", *(["-run", "^$"] if build_only else []), "./go"], ".") if lang == "go" else
+        cmd, where = ((["go", "test", "-count=1", *(["-run", "^$"] if build_only else []), project.GO_PACKAGE], project.GO_MODULE) if lang == "go" else
                       (["cargo", "test", "--locked", *(["--no-run"] if build_only else [])], "rust"))
         return command(cmd, os.path.join(self.tree, where), self.env)
 

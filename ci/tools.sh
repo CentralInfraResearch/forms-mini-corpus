@@ -9,6 +9,9 @@ is() { [ "$stack" = "$1" ] || [ "$stack" = faults ]; }
 goinstall() { GOBIN="$bin" go install "$1"; }
 goinstall_127() { GOTOOLCHAIN=go1.27.2 goinstall "$1"; }
 
+if is checks && [ -f ci/tools-checks.sh ]; then
+  source ci/tools-checks.sh   # the project's own tools of its declared checks
+fi
 if is lint; then
   rustup component add rustfmt clippy --toolchain "$RUST_TOOLCHAIN"
   goinstall honnef.co/go/tools/cmd/staticcheck@v0.6.1

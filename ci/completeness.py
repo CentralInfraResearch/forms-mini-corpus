@@ -10,11 +10,11 @@ import os
 import re
 
 import faults
+import project
 import quality
 import stacks
 
-DIFF_FILES = {"canonical": ("go/canonical.go", "rust/src/canonical.rs"),
-              "numeric": ("go/numericprofile.go", "rust/src/numeric_profile.rs")}
+DIFF_FILES = {op: v["files"] for op, v in (project.CONF["differential"] or {}).get("ops", {}).items()}
 UNSAFE_TO_LIST = re.compile(r"(^|/)(\.cargo/|build\.rs$)")   # cargo would run these while only listing mutants
 
 
@@ -91,6 +91,7 @@ def fixed(changed_files, everything, full, mode):
             "fuzz-rust": stacks.fuzz("rust", (), True, seconds, shards) if fuzzing else [],
             "faults": stacks.faults(full or nightly),
             "lint": quality.lint(),
+            "checks": quality.checks(changed_files, everything or nightly),
             "coverage": quality.coverage(),
             "seeded": quality.seeded(quality.defects(), changed_files, everything or nightly),
             "supply": quality.supply(changed_files, everything or nightly),

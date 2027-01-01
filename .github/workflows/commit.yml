@@ -34,12 +34,14 @@ jobs:
       seeded: ${{ steps.plan.outputs.seeded }}
       supply: ${{ steps.plan.outputs.supply }}
       mutesting: ${{ steps.plan.outputs.mutesting }}
+      checks: ${{ steps.plan.outputs.checks }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/components
+      - uses: ./.github/actions/project
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -141,9 +143,16 @@ jobs:
     with:
       matrix: ${{ needs.plan.outputs.mutesting }}
 
+  checks:
+    needs: plan
+    if: ${{ needs.plan.outputs.checks != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.checks }}
+
   report:
     name: feedback (report, lint, coverage)
-    needs: [plan, unit, mutation, differential, fuzz, lint, coverage, seeded, supply, mutesting]
+    needs: [plan, unit, mutation, differential, fuzz, lint, coverage, seeded, supply, mutesting, checks]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

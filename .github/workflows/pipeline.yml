@@ -3,16 +3,15 @@ name: pipeline
 #   full     started by hand: no base
 #   release  a v* tag: always full
 #   commit   push to a feature branch: base is the previous commit
-#   pr       pull request into main: base is the head of main; fuzzes
+#   main     push to main (a merged pull request): full
+#   (pull requests into main are judged by gate.yml)
 #   nightly  main: base is the last successful nightly
 # Any mode runs full when no ancestor of the base has a successful root, or the CI itself (.github, ci) changed.
 on:
   workflow_dispatch:
   push:
-    branches: ["feature/**"]
+    branches: ["main", "feature/**"]
     tags: ["v*"]
-  pull_request:
-    branches: ["main"]
   schedule:
     - cron: "0 1 * * *"
 permissions:
@@ -42,7 +41,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/components
@@ -77,18 +75,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           args=()
           case $EVENT in
           workflow_dispatch) args=(--mode full) ;;
           push)
-            if [ "$GITHUB_REF_TYPE" = tag ]; then args=(--mode release); else
+            if [ "$GITHUB_REF_TYPE" = tag ]; then args=(--mode release)
+            elif [ "$GITHUB_REF" = refs/heads/main ]; then args=(--mode full); else
             base=$BEFORE
             git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git rev-parse HEAD^)
             args=(--mode commit --base "$base"); fi ;;
-          pull_request) args=(--mode pr --base "$PR_BASE" --fuzz) ;;
           schedule)
             last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pipeline.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
             args=(--mode nightly --base "$last") ;;
@@ -156,7 +153,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/components
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
@@ -175,7 +171,6 @@ jobs:
         with:
           pattern: results-*
           path: ${{ runner.temp }}/results
-          merge-multiple: true
       - name: Evaluator of every stack, CI root
         run: python3 ci/pipeline.py root --stacks "$RUNNER_TEMP/stacks" --results "$RUNNER_TEMP/results" --weights "$RUNNER_TEMP/weights/weights.json" --out "$RUNNER_TEMP/root" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

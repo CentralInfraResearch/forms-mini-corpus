@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CI = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.environ.get("SUBJECT") or os.path.dirname(CI))   # the tree the faults are put into
 GO_FILE, RS_FILE = "go/numericprofile.go", "rust/src/numeric_profile.rs"
 GO_FN = "func NumericProfileToken(t string) bool {"
 RS_FN = "pub fn numeric_profile_token(t: &str) -> bool {"
@@ -59,7 +60,7 @@ class Copy:
 
     def __init__(self, tmp, edits):
         self.tmp, self.tree = tmp, os.path.join(tmp, "tree")
-        self.env = {k: v for k, v in os.environ.items() if k not in ("CARGO_TARGET_DIR", "GITHUB_OUTPUT", "QUEUE_TOKEN")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("CARGO_TARGET_DIR", "GITHUB_OUTPUT", "QUEUE_TOKEN", "SUBJECT")}
         self.git("worktree", "add", "-q", "--detach", self.tree, "HEAD", cwd=ROOT)
         apply(self.tree, edits)
         self.git("-c", "user.name=fault", "-c", "user.email=fault@invalid", "-c", "core.hooksPath=/dev/null",
@@ -97,7 +98,7 @@ class Copy:
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
                     results += json.load(f)["results"]
-        sys.path.insert(0, os.path.join(ROOT, "ci"))
+        sys.path.insert(0, CI)
         import pipeline
 
         ok, why = pipeline.verdict(doc, results)

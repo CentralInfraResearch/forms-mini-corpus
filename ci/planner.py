@@ -79,6 +79,38 @@ def graph(tree):
     return out
 
 
+def changed_lines(diff):
+    """{file: new line numbers} of a `git diff -U0`."""
+    files, name = {}, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            name = line[6:] if line.startswith("+++ b/") else None
+        elif name and line.startswith("@@"):
+            start, _, count = line.split("+")[1].split(" ")[0].partition(",")
+            lines = set(range(int(start), int(start) + int(count or 1)))
+            if lines:
+                files.setdefault(name, set()).update(lines)
+    return files
+
+
+def unqualified(toolchain):
+    """Why the extractor builds may not narrow a run, or None. The probes of cic-primitive-forms: small sources in which a test's result
+    moves while its own text does not; a build whose keys do not move with it has a gap that could hide a change.
+    """
+    sys.path.insert(0, os.path.join(os.environ["FORMS"], "tools", "proof-plan"))
+    import qualify
+    import qualify_rust
+
+    try:
+        if not qualify.qualify(os.environ["TYPEDDEPS"]):
+            return "the Go extractor is not qualified"
+        if not qualify_rust.qualify(os.environ["SCIPDEPS"], toolchain):
+            return "the Rust extractor is not qualified"
+    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+        return "the extractor probes did not run: %s" % repr(exc)[:200]
+    return None
+
+
 def outside(files, known=()):
     """The changed files the Planner cannot reason about: neither a source of the graph, nor a document, nor in `known`.
     A fuzz target counts as outside: a diff run would not fuzz it.

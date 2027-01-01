@@ -49,6 +49,7 @@ CASES = {
                      {"seeded": "the defect survived"}),
     "banned-crate": ([after("ci/deny.toml", "[bans]\n", 'deny = [{ crate = "serde_json" }]\n')], {"supply": "banned"}),
     "tampering": ([], {}),
+    "blind-extractor": ([], {}),
 }
 
 
@@ -143,7 +144,28 @@ def tampering(copy):
                       "--namespace", "pq/tamper", "--out", os.path.join(copy.tmp, "t"))
     if p.returncode == 0 or "does not match its header" not in p.stderr:
         missed.append("altered stack")
+    sys.path.insert(0, CI)
+    import stacks
+
+    doc["header"].update(item_count=len(sum(doc["chunks"], [])), items_digest=stacks.digest(doc["chunks"]))
+    with open(os.path.join(copy.stacks, "unit-go.json"), "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+    p = copy.pipeline("root", "--stacks", copy.stacks, "--results", empty, "--out", os.path.join(copy.tmp, "thin"))
+    if p.returncode == 0 or "unit-go: Test" not in p.stdout:
+        missed.append("an item taken out of a stack, header and all")
     return missed
+
+
+def blind(copy):
+    """(ok, detail): with the impl edges left out of the Rust index, a diff must not narrow."""
+    copy.env["SCIPDEPS_PLANTED_NO_IMPL"] = "1"
+    out = os.path.join(copy.tmp, "narrow")
+    p = copy.pipeline("plan", "--mode", "commit", "--base", "HEAD^", "--base-is-final", "--out", out)
+    if p.returncode:
+        return False, "plan failed: " + p.stderr[-1200:]
+    with open(os.path.join(out, "unit-go.json"), encoding="utf-8") as f:
+        reason = json.load(f)["header"]["reason"]
+    return reason == "the Rust extractor is not qualified", "reason of the plan: %s" % reason
 
 
 def run_case(name):
@@ -153,9 +175,11 @@ def run_case(name):
     copy = None
     try:
         copy = Copy(tmp, edits)
+        if name == "blind-extractor":
+            return blind(copy)
         if name == "tampering":
             missed = tampering(copy)
-            return not missed, "detected: missing results, altered bundle, altered stack" if not missed else "undetected: %s" % missed
+            return not missed, "detected: missing results, altered bundle, altered stack, thinned stack" if not missed else "undetected: %s" % missed
         wrong, seen = [], []
         for stack, marker in expected.items():
             ok, why, output = copy.run_stack(stack)

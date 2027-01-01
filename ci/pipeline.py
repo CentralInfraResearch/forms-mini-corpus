@@ -17,6 +17,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
+import completeness  # noqa: E402
 import faults  # noqa: E402
 import planner  # noqa: E402
 import quality  # noqa: E402
@@ -58,14 +59,16 @@ def read_weights(path):
         return json.load(f)
 
 
-def plan(a):
-    """Planner, then every stack preprocessor, always all of them."""
+def scope(mode, candidate, final, repo):
+    """(head, base, why the run is full or None, changed files). The planner and the evaluator each ask this, the evaluator in a job
+    where no code of the tree under test runs.
+    """
     head = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
     base = None
-    if a.mode not in ("full", "release"):
-        workflows = ("pipeline.yml", "commit.yml") if a.mode == "commit" else ("pipeline.yml",)
-        base = a.base if a.base_is_final else (find_base(a.base, a.repo, workflows) if a.base else None)
-    reason = {"full": "manual full run", "release": "release"}.get(a.mode) or (None if base else "no ancestor with a successful root")
+    if mode not in ("full", "release"):
+        workflows = ("pipeline.yml", "commit.yml") if mode == "commit" else ("pipeline.yml",)
+        base = candidate if final else (find_base(candidate, repo, workflows) if candidate else None)
+    reason = {"full": "manual full run", "release": "release"}.get(mode) or (None if base else "no ancestor with a successful root")
     if base and tree_digest(base, CI_PATHS) != tree_digest(head, CI_PATHS):
         reason = "the CI itself changed"
     changed_files = set()
@@ -74,8 +77,21 @@ def plan(a):
         foreign = planner.outside(changed_files, DATA_PATHS + MANIFESTS)
         if foreign:
             reason = "outside the graph: " + ", ".join(foreign[:3])
+    return head, base, reason, changed_files
+
+
+def changed_environment(base, head):
+    """True when the test data or a manifest differs: every object is affected then."""
+    return bool(base) and any(tree_digest(base, p) != tree_digest(head, p) for p in (DATA_PATHS, MANIFESTS))
+
+
+def plan(a):
+    """Planner, then every stack preprocessor, always all of them."""
+    head, base, reason, changed_files = scope(a.mode, a.base, a.base_is_final, a.repo)
+    if reason is None and not a.trust_extractor:   # only a run that would narrow depends on the extractors
+        reason = planner.unqualified(os.environ.get("RUST_TOOLCHAIN", "1.99.1"))
     full = reason is not None
-    changed_env = bool(base) and any(tree_digest(base, p) != tree_digest(head, p) for p in (DATA_PATHS, MANIFESTS))
+    changed_env = changed_environment(base, head)
 
     head_graph = planner.graph(ROOT)
     stacks.check_ops(head_graph)
@@ -460,6 +476,11 @@ def root(a):
             raise SystemExit(name + ": the stack was made for another commit")
     by_stack = read_results(a.results, {name: d["header"]["runners"] for name, d in docs.items()})
     ci_commit = run("git", "rev-parse", "HEAD", cwd=HERE).strip()
+    head, base, reason, changed_files = scope(a.mode, a.base, a.base_is_final, a.repo)
+    changed = planner.changed_lines(run("git", "diff", "-U0", "--no-renames", base, head, cwd=ROOT)) if base and reason is None else {}
+    changed.update({f: changed.get(f, set()) for f in changed_files})
+    missing = completeness.check(ROOT, run("git", "ls-files", cwd=ROOT).split("\n")[:-1], docs, a.mode, reason is not None,
+                                 reason is not None or changed_environment(base, head), changed)
     template = [{"id": "run", "needs": [], "definition_digest": tree_digest(commit, CI_PATHS)}]
     evidence = {"run": {"inputs": {"commit": commit, "ci": ci_commit}, "result": {"status": "success", "digest": stacks.digest(commit)}}}
     known = read_weights(os.path.join(a.stacks, "known-weights.json"))
@@ -475,6 +496,11 @@ def root(a):
                           "result": {"status": "success" if ok else "failure", "digest": stacks.digest(ok)}}
         warned = "; ".join(sorted(r["detail"] for r in by_stack.get(name, []) if r["ok"] and "warning:" in r.get("detail", "")))
         print("| %s | %d | %s | %s |" % (name, doc["header"]["item_count"], str(ok).lower(), why or warned))
+    good &= not missing
+    template.append({"id": "completeness", "needs": [], "definition_digest": tree_digest(ci_commit, ("ci",)) if ROOT == HERE else stacks.digest(ci_commit)})
+    evidence["completeness"] = {"inputs": {"environment": environment},
+                                "result": {"status": "failure" if missing else "success", "digest": stacks.digest(not missing)}}
+    print("| completeness | %d missing | %s | %s |" % (len(missing), str(not missing).lower(), "; ".join(missing[:8])))
     request = json.dumps({"template": {"workflow": "pipeline", "steps": template}, "evidence": evidence})
     cidag = os.environ["CIDAG"]
     bundle = subprocess.run([cidag, "build"], input=request, capture_output=True, text=True, check=True).stdout
@@ -504,6 +530,7 @@ def main():
     p.add_argument("--fuzz", action="store_true", help="fuzz although the run is not full (pull request into main)")
     p.add_argument("--weights", default="", help="measured weights of earlier runs, if any")
     p.add_argument("--skip", default=[], type=lambda s: s.split(","), help="stacks left empty (a local run without their tool)")
+    p.add_argument("--trust-extractor", action="store_true", help="advisory runs: narrow without probing the extractors")
     p.add_argument("--static", action="store_true", help="deal the chunks to the runners: they get no token to claim with")
     p.add_argument("--out", required=True)
     r = sub.add_parser("run")
@@ -516,6 +543,10 @@ def main():
     e = sub.add_parser("root")
     e.add_argument("--stacks", required=True)
     e.add_argument("--results", required=True)
+    e.add_argument("--mode", choices=("full", "release", "pr", "nightly"), default="full", help="default: the strictest check")
+    e.add_argument("--base", default="")
+    e.add_argument("--base-is-final", action="store_true")
+    e.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     e.add_argument("--weights", default="", help="where the measured weights are written")
     e.add_argument("--out", required=True)
     a = ap.parse_args()

@@ -184,15 +184,27 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write   # deletes the claim refs of the run
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/components
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
+      - name: Tools of the independent listing (completeness), no code of the tree under test runs with them
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          GOBIN="$RUNNER_TEMP/bin" go install "$GO_MUTANTS"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
+        with:
+          tool: cargo-mutants@27.1.0
       - name: Tool, cidag (CIC_Relay)
         run: |
           (cd "$RELAY" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/cidag" ./tools/cidag)
@@ -206,7 +218,18 @@ jobs:
           pattern: results-*
           path: ${{ runner.temp }}/results
       - name: Evaluator of every stack, CI root
-        run: python3 ci/pipeline.py root --stacks "$RUNNER_TEMP/stacks" --results "$RUNNER_TEMP/results" --weights "$RUNNER_TEMP/weights/weights.json" --out "$RUNNER_TEMP/root" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          args=(--mode full)
+          [ "$EVENT" = push ] && [ "$GITHUB_REF_TYPE" = tag ] && args=(--mode release)
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pipeline.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+            args=(--mode nightly --base "$last")
+          fi
+          python3 ci/pipeline.py root "${args[@]}" --stacks "$RUNNER_TEMP/stacks" --results "$RUNNER_TEMP/results" --weights "$RUNNER_TEMP/weights/weights.json" --out "$RUNNER_TEMP/root" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: ${{ always() }}
         with:

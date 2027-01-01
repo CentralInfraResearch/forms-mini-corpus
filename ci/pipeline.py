@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import faults  # noqa: E402
 import planner  # noqa: E402
+import quality  # noqa: E402
 import stacks  # noqa: E402
 from planner import run  # noqa: E402
 
@@ -105,6 +106,10 @@ def plan(a):
         "fuzz-go": lambda: stacks.fuzz("go", *fuzzed),
         "fuzz-rust": lambda: stacks.fuzz("rust", *fuzzed),
         "faults": lambda: stacks.faults(full and a.mode != "commit"),   # the pipeline's own tests are the gate's business
+        "lint": quality.lint,
+        "coverage": quality.coverage,
+        "seeded": lambda: quality.seeded(quality.defects(), changed_files, everything),
+        "supply": lambda: quality.supply(changed_files, everything or a.mode == "nightly"),
     }
     known = read_weights(a.weights)
     with open(os.path.join(a.out, "known-weights.json"), "w", encoding="utf-8") as f:
@@ -117,7 +122,7 @@ def plan(a):
         h = stacks.close(name, items, meta, a.out, known, a.static)
         print("| %s | %d | %d | %s | %d | %s |" % (name, h["item_count"], h["measured_weights"], h["total_weight"], h["runners"], h["take_mode"]))
         kind, _, lang = name.partition("-")
-        matrix[kind] += [{"stack": name, "name": (lang or ("cases" if kind == "faults" else "go-rust")) + (" %d" % (r + 1) if h["runners"] > 1 else ""),
+        matrix[kind] += [{"stack": name, "name": (lang or {"faults": "cases", "differential": "go-rust", "seeded": "canonical"}.get(kind, "all")) + (" %d" % (r + 1) if h["runners"] > 1 else ""),
                          "runner": r} for r in range(h["runners"])]
     with open(os.path.join(a.out, "hit.json"), "w", encoding="utf-8") as f:
         json.dump(hit, f)
@@ -214,6 +219,8 @@ class Executor:
             run("cargo", "build", "--locked", "--release", "--example", "diffdump", cwd=rust)
             target = os.environ.get("CARGO_TARGET_DIR", os.path.join(rust, "target"))
             self.rust_dump = os.path.join(target, "release", "examples", "diffdump")
+        if stack == "seeded":
+            self.seeded = quality.Seeded(ROOT, tmp)
         if stack == "mutation-go":
             self._go_session(items)
         if stack == "mutation-rust":
@@ -296,6 +303,14 @@ class Executor:
         """(ok, detail) of one item."""
         if self.stack == "faults":
             return faults.run_case(item["case"])
+        if self.stack == "lint":
+            return quality.run_lint(item, ROOT)
+        if self.stack == "supply":
+            return quality.run_supply(item, ROOT)
+        if self.stack == "coverage":
+            return quality.run_coverage(item, ROOT, self.tmp)
+        if self.stack == "seeded":
+            return self.seeded(item)
         rust = os.path.join(ROOT, "rust")
         if self.stack == "unit-go":
             return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], "./go"], want="--- PASS: %s" % item["test"])
@@ -458,7 +473,8 @@ def root(a):
         template.append({"id": name, "needs": [], "definition_digest": definition(commit, name)})
         evidence[name] = {"inputs": {"environment": environment},
                           "result": {"status": "success" if ok else "failure", "digest": stacks.digest(ok)}}
-        print("| %s | %d | %s | %s |" % (name, doc["header"]["item_count"], str(ok).lower(), why))
+        warned = "; ".join(sorted(r["detail"] for r in by_stack.get(name, []) if r["ok"] and "warning:" in r.get("detail", "")))
+        print("| %s | %d | %s | %s |" % (name, doc["header"]["item_count"], str(ok).lower(), why or warned))
     request = json.dumps({"template": {"workflow": "pipeline", "steps": template}, "evidence": evidence})
     cidag = os.environ["CIDAG"]
     bundle = subprocess.run([cidag, "build"], input=request, capture_output=True, text=True, check=True).stdout

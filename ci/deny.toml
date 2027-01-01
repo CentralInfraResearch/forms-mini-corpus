@@ -1,0 +1,10 @@
+# The dependency policy of the CI that judges: the tree under test cannot relax it.
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

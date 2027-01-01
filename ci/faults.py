@@ -17,6 +17,8 @@ GO_FN = "func NumericProfileToken(t string) bool {"
 RS_FN = "pub fn numeric_profile_token(t: &str) -> bool {"
 GO_TEST = "func TestNumericProfileTokens(t *testing.T) {"
 RS_TEST = "#[test]\nfn numeric_profile_tokens("
+GO_ERROR = "func (e *Error) Error() string { return e.Detail }"
+UNTESTED = "\n\nfunc Untested(x int) int {\n" + "".join("\tif x == %d {\n\t\treturn %d\n\t}\n" % (n, n) for n in range(40)) + "\treturn 0\n}"
 
 
 def after(path, anchor, added):
@@ -40,6 +42,12 @@ CASES = {
                      {"unit-go": None, "fuzz-go": 'accepted "z'}),
     "rust-fuzz-only": ([after(RS_FILE, RS_FN, '\n    if t.len() > 1 && t.starts_with("z") {\n        return true;\n    }')],
                        {"unit-rust": None, "fuzz-rust": "libFuzzer: deadly signal"}),
+    "dead-code": ([after("go/stubs.go", GO_ERROR, "\n\nfunc unused() {}")], {"lint": "unused"}),
+    "unformatted": ([after(RS_FILE, RS_FN, "\n    let _x  =  1;")], {"lint": "Diff in"}),
+    "untested-code": ([after("go/stubs.go", GO_ERROR, UNTESTED)], {"coverage": "coverage below"}),
+    "silent-tests": ([("go/canonical_test.go", "// node builds", "func TestMain(m *testing.M) { os.Exit(0) }\n\n// node builds")],
+                     {"seeded": "the defect survived"}),
+    "banned-crate": ([after("ci/deny.toml", "[bans]\n", 'deny = [{ crate = "serde_json" }]\n')], {"supply": "banned"}),
     "tampering": ([], {}),
 }
 

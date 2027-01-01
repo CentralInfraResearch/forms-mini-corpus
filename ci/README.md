@@ -62,8 +62,7 @@ Manual start needs the workflow on the default branch; until then a first push t
 
 ## Feedback on a commit
 
-`commit.yml` says what a push broke: the affected stacks (no fault cases, fuzzing only of what the change reaches), `gofmt`, `go vet`,
-`rustfmt`, `clippy`, line coverage and the changed lines no test runs, surviving mutants with file and line. It is advisory: nothing
+`commit.yml` says what a push broke: the affected stacks (no fault cases, fuzzing only of what the change reaches), the quality gates, line coverage and the changed lines no test runs, surviving mutants with file and line. It is advisory: nothing
 requires it and no other run takes it as evidence.
 
 Before a commit, on the working tree as it is:
@@ -74,3 +73,19 @@ python3 ci/feedback.py local
 ```
 
 A stack whose tool is not installed is reported `not run`, never as passed. No git hook is installed.
+
+## Quality gates
+
+Four more stacks, judged like the tests (`quality.py`):
+
+| stack | items | runs |
+|---|---|---|
+| `lint` | gofmt, go vet, staticcheck, deadcode, rustfmt, clippy | always |
+| `coverage` | statement / line coverage per language, branch coverage with the Forms tools and gate | always |
+| `seeded` | the Forms seeded defects of the canonical bytes: the tests must build and fail | those of the changed files; all when everything runs |
+| `supply` | govulncheck, cargo-deny (`ci/deny.toml`) | when a manifest changed, on full and nightly runs |
+
+Coverage must be strictly above 90 %. A value below `ci/coverage-baseline.json` is a warning in the report and in the evaluator's table,
+not a failure: what is covered but not checked is caught by the mutation gate. Thresholds and the dependency policy are those of the CI
+that judges. Each gate has a fault case that turns it red; for `supply` the case bans a crate, which shows that the tool's
+refusal arrives, not that an advisory would be found.

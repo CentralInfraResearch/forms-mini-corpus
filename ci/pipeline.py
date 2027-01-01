@@ -90,7 +90,7 @@ def plan(a):
         h = stacks.close(name, builders[name](), meta, a.out)
         print("| %s | %d | %s | %d | %s |" % (name, h["item_count"], h["total_weight"], h["runners"], h["take_mode"]))
         kind, _, lang = name.partition("-")
-        matrix[kind] += [{"stack": name, "name": "%s / %d" % (lang, r) if lang else str(r), "runner": r} for r in range(h["runners"])]
+        matrix[kind] += [{"stack": name, "name": (lang or "go-rust") + (" %d" % (r + 1) if h["runners"] > 1 else ""), "runner": r} for r in range(h["runners"])]
     with open(os.path.join(a.out, "hit.json"), "w", encoding="utf-8") as f:
         json.dump(hit, f)
     if os.environ.get("GITHUB_OUTPUT"):

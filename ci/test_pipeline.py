@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import faults  # noqa: E402
+import feedback  # noqa: E402
 import pipeline  # noqa: E402
 import planner  # noqa: E402
 import stacks  # noqa: E402
@@ -62,6 +63,23 @@ class Outside(unittest.TestCase):
         covered = ["go/a.go", "rust/src/a.rs", "rust/tests/a.rs", "README.md", "LICENSE", "testdata/p5/x.tsv", "go.mod"]
         foreign = ["extract.py", "go.sum", "go/fuzz_test.go", "rust/build.rs", "rust/examples/diffdump.rs", "rust/fuzz/Cargo.toml"]
         self.assertEqual(planner.outside(covered + foreign, ("testdata", "go.mod")), sorted(foreign))
+
+
+class Feedback(unittest.TestCase):
+    def test_changed_lines_of_a_diff(self):
+        diff = "+++ b/go/a.go\n@@ -1,0 +2,3 @@\n+++ b/go/b.go\n@@ -5 +7 @@\n@@ -9,2 +11,0 @@\n+++ /dev/null\n@@ -1 +0,0 @@\n"
+        self.assertEqual(feedback.changed_lines(diff), {"go/a.go": {2, 3, 4}, "go/b.go": {7}})
+
+    def test_uncovered_lines_of_both_report_formats(self):
+        go = "mode: set\nformsmini/go/a.go:3.10,5.2 2 0\nformsmini/go/a.go:6.1,6.9 1 4\n"
+        self.assertEqual(feedback.go_coverage(go), {"go/a.go": {3: False, 4: False, 5: False, 6: True}})
+        lcov = "SF:/x/rust/src/a.rs\nDA:1,0\nDA:2,3\nend_of_record\n"
+        self.assertEqual(feedback.lcov_coverage(lcov, "/x"), {"rust/src/a.rs": {1: False, 2: True}})
+
+    def test_a_commit_fuzzes_only_what_it_reaches(self):
+        self.assertEqual([i["id"] for i in stacks.fuzz("go", ["go:formsmini/go.NumericProfileToken"], False)], ["go:numeric"])
+        self.assertEqual(stacks.fuzz("rust", ["go:formsmini/go.NumericProfileToken"], False), [])
+        self.assertEqual(len(stacks.fuzz("rust", [], True)), 2)
 
 
 class Gate(unittest.TestCase):

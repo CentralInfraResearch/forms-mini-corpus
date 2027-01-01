@@ -145,7 +145,9 @@ def mutation(lang, mutants, objects, hit, changed_files, everything):
         owner = min(holders)[1] if holders else "file:" + file
         if everything or owner in hit or (not holders and file in changed_files):
             groups.setdefault(owner, []).append(ident)
-    return [{"id": k, "weight": len(v) * seconds, "mutants": sorted(v), "tests": reaching(lang, objects, k)} for k, v in groups.items()]
+    where = {ident: "%s:%d" % (file, line) for ident, file, line in mutants}
+    return [{"id": k, "weight": len(v) * seconds, "mutants": sorted(v), "tests": reaching(lang, objects, k),
+             "where": {m: where[m] for m in v}} for k, v in groups.items()]
 
 
 def reaching(lang, objects, ident):
@@ -162,10 +164,12 @@ def differential(hit, everything):
             for op, sides in sorted(DIFF_OPS.items()) if everything or hit & set(sides) for b in range(DIFF_BATCHES)]
 
 
-def fuzz(lang, wanted):
-    """The fuzz targets of a language; empty when this run does not fuzz."""
+def fuzz(lang, hit, everything):
+    """The fuzz targets of a language whose entry object is affected; all of them when everything is."""
+    hit = set(hit)
     return [{"id": lang + ":" + t, "weight": FUZZ_SECONDS, "target": t, "seconds": FUZZ_SECONDS}
-            for t in ("canonical", "numeric")] if wanted else []
+            for t, sides in sorted(DIFF_OPS.items())
+            if everything or hit & {s for s in sides if s.startswith(lang + ":")}]
 
 
 def faults(full):

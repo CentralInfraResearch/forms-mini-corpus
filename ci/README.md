@@ -10,7 +10,7 @@ go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (af
 |---|---|---|
 | full | started by hand | none |
 | release | push of a `v*` tag | none: always full |
-| commit | push to `feature/**` | previous commit |
+| commit (`commit.yml`, advisory) | push to any branch but `main` | nearest ancestor with a successful commit or main run |
 | main | push to `main` (a merged pull request) | none: always full |
 | pr (`gate.yml`) | pull request into `main`, through `signal.yml` (also fuzzes) | head of `main` |
 | nightly | schedule on `main` | last successful nightly |
@@ -60,4 +60,17 @@ as objects (a diff run trusts the base's successful run), signing of the root.
 
 Manual start needs the workflow on the default branch; until then a first push to a feature branch runs full.
 
-Every push to `feature/**` is measured against the previous commit that has a successful run.
+## Feedback on a commit
+
+`commit.yml` says what a push broke: the affected stacks (no fault cases, fuzzing only of what the change reaches), `gofmt`, `go vet`,
+`rustfmt`, `clippy`, line coverage and the changed lines no test runs, surviving mutants with file and line. It is advisory: nothing
+requires it and no other run takes it as evidence.
+
+Before a commit, on the working tree as it is:
+
+```
+python3 ci/feedback.py setup    # once: pinned components and tools into ~/.cache/forms-mini-ci
+python3 ci/feedback.py local
+```
+
+A stack whose tool is not installed is reported `not run`, never as passed. No git hook is installed.

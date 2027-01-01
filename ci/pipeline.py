@@ -216,7 +216,7 @@ class Executor:
             name = {"canonical": "FuzzCanonical", "numeric": "FuzzNumericToken"}[item["target"]]
             return check(["go", "test", "-run", "^$", "-fuzz", "^%s$" % name, "-fuzztime", "%ds" % item["seconds"], "./go"])
         if self.stack == "fuzz-rust":
-            return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", item["target"], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
+            return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", item["target"], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
         with self.lock:
             self._send({"task": item["id"], "mutants": item["mutants"]})
             answer = self._answer()

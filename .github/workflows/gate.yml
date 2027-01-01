@@ -196,10 +196,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Every job before this one succeeded, or had nothing to do
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped") and .plan.result == "success"'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
@@ -233,6 +229,11 @@ jobs:
           name: ci-root
           path: ${{ runner.temp }}/root/
           if-no-files-found: warn
+      - name: Every job before this one succeeded, or had nothing to do
+        if: ${{ always() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped") and .plan.result == "success"'
 
   conclude:
     name: close the check

@@ -176,6 +176,20 @@ class Stacks(unittest.TestCase):
             self.assertFalse(pipeline.verdict(doc, bad)[0], bad)
         self.assertFalse(pipeline.verdict(dict(doc, chunks=chunks[:1]), [ok("a")])[0])
 
+    def test_a_runner_that_cannot_prepare_fails_its_items_with_the_reason(self):
+        original = pipeline.Executor
+
+        def broken(*_):
+            raise RuntimeError("the tests do not pass unmutated")
+        pipeline.Executor = broken
+        try:
+            execute = pipeline.prepare("mutation-go", "", [])
+        finally:
+            pipeline.Executor = original
+        ok, why = execute({"id": "a"})
+        self.assertFalse(ok)
+        self.assertIn("unmutated", why)
+
     def test_dealt_chunks_need_no_claim(self):
         with tempfile.TemporaryDirectory() as d:
             items = [{"id": str(n), "weight": 100} for n in range(3)]

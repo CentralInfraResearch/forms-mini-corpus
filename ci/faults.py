@@ -132,7 +132,8 @@ def tampering(copy):
     empty, out = os.path.join(copy.tmp, "empty"), os.path.join(copy.tmp, "root")
     os.makedirs(empty)
     p = copy.pipeline("root", "--stacks", copy.stacks, "--results", empty, "--out", out)
-    if p.returncode == 0 or "| unit-go | 7 | false" not in p.stdout:
+    row = "| unit-go | %d | false" % copy.header("unit-go")["header"]["item_count"]
+    if p.returncode == 0 or row not in p.stdout:
         missed.append("missing results")
     bundle = os.path.join(out, "bundle.json")
     with open(bundle, encoding="utf-8") as f:

@@ -2,6 +2,9 @@
 #[test]
 fn numeric_profile_empty_tokens() {
     for token in ["", "-"] {
-        assert!(!forms_mini::numeric_profile_token(token), "accepted {token:?}");
+        assert!(
+            !forms_mini::numeric_profile_token(token),
+            "accepted {token:?}"
+        );
     }
 }

@@ -25,6 +25,9 @@ const (
 // NumericProfileToken reports whether the number token t is within the profile: 0, or an optional minus sign, a digit 1 to 9 and more digits, with a
 // magnitude of at most NumericProfileLimit. Nothing else is: not -0, not a plus sign, not a leading zero, not a decimal point or an exponent.
 func NumericProfileToken(t string) bool {
+	if t == "0" {
+		return false
+	}
 	// the token text is checked, before any conversion
 	if t == "0" {
 		return true

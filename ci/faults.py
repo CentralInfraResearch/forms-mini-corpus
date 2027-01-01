@@ -38,7 +38,7 @@ CASES = {
     "go-fuzz-only": ([after(GO_FILE, GO_FN, "\n\tif len(t) > 1 && t[0] == 'z' {\n\t\treturn true\n\t}")],
                      {"unit-go": None, "fuzz-go": 'accepted "z'}),
     "rust-fuzz-only": ([after(RS_FILE, RS_FN, '\n    if t.len() > 1 && t.starts_with("z") {\n        return true;\n    }')],
-                       {"unit-rust": None, "fuzz-rust": "panicked"}),
+                       {"unit-rust": None, "fuzz-rust": "libFuzzer: deadly signal"}),
     "tampering": ([], {}),
 }
 

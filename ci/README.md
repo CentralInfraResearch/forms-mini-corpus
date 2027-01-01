@@ -9,6 +9,7 @@ go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (af
 | Mode | Trigger | Base |
 |---|---|---|
 | full | started by hand | none |
+| release | push of a `v*` tag | none: always full |
 | commit | push to `feature/**` | previous commit |
 | pr | pull request into `main` (also fuzzes) | head of `main` |
 | nightly | schedule on `main` | last successful nightly |

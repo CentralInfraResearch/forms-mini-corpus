@@ -47,9 +47,9 @@ def plan(a):
     """Planner, then every stack preprocessor, always all of them."""
     head = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
     base = None
-    if a.mode != "full":
+    if a.mode not in ("full", "release"):
         base = a.base if a.base_is_final else (find_base(a.base, a.repo) if a.base else None)
-    reason = "manual full run" if a.mode == "full" else None if base else "no ancestor with a successful root"
+    reason = {"full": "manual full run", "release": "release"}.get(a.mode) or (None if base else "no ancestor with a successful root")
     if base and tree_digest(base, CI_PATHS) != tree_digest(head, CI_PATHS):
         reason = "the CI itself changed"
     full = reason is not None
@@ -337,7 +337,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("plan")
-    p.add_argument("--mode", choices=("full", "commit", "pr", "nightly"), required=True)
+    p.add_argument("--mode", choices=("full", "release", "commit", "pr", "nightly"), required=True)
     p.add_argument("--base", default="", help="the base candidate of the mode")
     p.add_argument("--base-is-final", action="store_true", help="local runs: use --base without looking up its run")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))

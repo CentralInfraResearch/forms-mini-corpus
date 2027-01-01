@@ -43,9 +43,14 @@ class NameEdges(unittest.TestCase):
             with open(os.path.join(d, "t.rs"), "w", encoding="utf-8") as f:
                 f.write("fn probe() {\n    assert!(token(\"1\")); // not other\n}\n")
             nodes = [{"id": "tests/t::probe().", "file": "t.rs", "line": 1, "end_line": 3, "deps": []},
-                     {"id": "lib/m/token().", "deps": []}, {"id": "lib/m/other().", "deps": []}]
+                     {"id": "m/token().", "file": "src/m.rs", "deps": []}, {"id": "m/other().", "file": "src/m.rs", "deps": []}]
+            with open(os.path.join(d, "m.rs"), "w", encoding="utf-8") as f:
+                f.write("")
+            os.makedirs(os.path.join(d, "src"))
+            with open(os.path.join(d, "src", "m.rs"), "w", encoding="utf-8") as f:
+                f.write("")
             planner.name_edges(nodes, d)
-        self.assertEqual(nodes[0]["deps"], ["lib/m/token()."])
+        self.assertEqual(nodes[0]["deps"], ["m/token()."])
 
 
 class Stacks(unittest.TestCase):
@@ -65,6 +70,11 @@ class Stacks(unittest.TestCase):
             self.assertEqual((header["item_count"], header["runners"]), (0, 0))
             self.assertRaises(FileExistsError, stacks.close, "fuzz-go", [], {"commit": "c"}, d)
         self.assertEqual(pipeline.verdict({"header": header, "chunks": []}, []), (True, ""))
+
+    def test_rust_test_names_in_both_id_formats(self):
+        for ident in ("rust:tests/t::test/t/probe().", "rust:tests/t::probe()."):
+            item = stacks.unit("rust", {ident: {"lang": "rust", "test": True, "entry": True}}, [ident])[0]
+            self.assertEqual((item["target"], item["test"]), ("t", "probe"), ident)
 
     def test_the_digest_side_of_an_operation_selects_it_too(self):
         items = stacks.differential(["go:formsmini/go.CanonicalDigest"], False)

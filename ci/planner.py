@@ -20,6 +20,13 @@ def run(*cmd, cwd=None):
     return p.stdout
 
 
+def normalise_ids(nodes):
+    """Some rust-analyzer versions put "lib/" before the ids of the library, others do not: one spelling for both."""
+    for n in nodes:
+        n["id"] = n["id"].removeprefix("lib/")
+        n["deps"] = sorted({str(d).removeprefix("lib/") for d in n.get("deps", [])})
+
+
 def name_edges(nodes, root):
     """Add the edges the Rust index does not see: rust-analyzer records no occurrence inside macro arguments, so a call in assert!(...)
     has no edge. Every crate item whose name appears in the text of an item becomes a dependency of it. This only adds edges: the
@@ -27,7 +34,7 @@ def name_edges(nodes, root):
     """
     named = {}
     for n in nodes:
-        if n["id"].startswith("lib/"):
+        if (n.get("file") or "").startswith("src/"):
             name = re.search(r"([A-Za-z_][A-Za-z0-9_]*)(\(\)\.|#|\.)$", n["id"])
             if name:
                 named.setdefault(name.group(1), []).append(n["id"])
@@ -53,6 +60,7 @@ def graph(tree):
         index = os.path.join(d, "index.scip")
         run(os.environ.get("RUST_ANALYZER", "rust-analyzer"), "scip", ".", "--output", index, cwd=crate)
         rust = json.loads(run(os.environ["SCIPDEPS"], index, crate))
+    normalise_ids(rust["nodes"])
     name_edges(rust["nodes"], crate)
     out = {}
     for lang, prefix, g in (("go", "", go), ("rust", "rust/", rust)):

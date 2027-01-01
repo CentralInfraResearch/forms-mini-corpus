@@ -18,8 +18,8 @@ FUZZ_SECONDS = 30
 DIFF_BATCHES, DIFF_BATCH_SIZE = 8, 500
 DIFF_OPS = {   # every library object the two dumpers call for an operation
     "canonical": ("go:formsmini/go.CanonicalBytes", "go:formsmini/go.CanonicalDigest",
-                  "rust:lib/canonical/canonical_bytes().", "rust:lib/canonical/canonical_digest()."),
-    "numeric": ("go:formsmini/go.NumericProfileToken", "rust:lib/numeric_profile/numeric_profile_token()."),
+                  "rust:canonical/canonical_bytes().", "rust:canonical/canonical_digest()."),
+    "numeric": ("go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token()."),
 }
 STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust")
 
@@ -82,7 +82,7 @@ def unit(lang, objects, hit):
                 items.append({"id": i, "weight": 1, "test": name})
         else:
             target = i.split("tests/", 1)[1].split("::", 1)[0]
-            items.append({"id": i, "weight": 1, "target": target, "test": i.rsplit("/", 1)[-1].removesuffix("().")})
+            items.append({"id": i, "weight": 1, "target": target, "test": i.split("::", 1)[1].rsplit("/", 1)[-1].removesuffix("().")})
     return items
 
 
@@ -127,7 +127,10 @@ def fuzz(lang, wanted):
 
 
 def check_ops(objects):
-    """A renamed entry point must not silently empty the differential stack."""
+    """A renamed entry point or a changed id format must not silently empty a stack."""
+    for lang in ("go", "rust"):
+        if not unit(lang, objects, objects):
+            raise RuntimeError("no %s test in the graph" % lang)
     missing = [s for sides in DIFF_OPS.values() for s in sides if s not in objects]
     if missing:
         raise RuntimeError("differential entry objects are not in the graph: %s" % missing)

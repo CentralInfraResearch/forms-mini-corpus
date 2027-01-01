@@ -32,6 +32,17 @@ class Planner(unittest.TestCase):
         self.assertEqual(planner.affected(head, self.base), ["b"])
 
 
+class NameEdges(unittest.TestCase):
+    def test_a_call_inside_a_macro_gets_an_edge(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "t.rs"), "w", encoding="utf-8") as f:
+                f.write("fn probe() {\n    assert!(token(\"1\")); // not other\n}\n")
+            nodes = [{"id": "tests/t::probe().", "file": "t.rs", "line": 1, "end_line": 3, "deps": []},
+                     {"id": "lib/m/token().", "deps": []}, {"id": "lib/m/other().", "deps": []}]
+            planner.name_edges(nodes, d)
+        self.assertEqual(nodes[0]["deps"], ["lib/m/token()."])
+
+
 class Stacks(unittest.TestCase):
     def items(self, *weights):
         return [{"id": str(n), "weight": w} for n, w in enumerate(weights)]

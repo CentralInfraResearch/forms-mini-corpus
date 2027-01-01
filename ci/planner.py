@@ -6,6 +6,7 @@ beyond "an object that is a test": what to do with the objects is the business o
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,28 @@ def run(*cmd, cwd=None):
     return p.stdout
 
 
+def name_edges(nodes, root):
+    """Add the edges the Rust index does not see: rust-analyzer records no occurrence inside macro arguments, so a call in assert!(...)
+    has no edge. Every crate item whose name appears in the text of an item becomes a dependency of it. This only adds edges: the
+    Planner may run more than needed, not less.
+    """
+    named = {}
+    for n in nodes:
+        if n["id"].startswith("lib/"):
+            name = re.search(r"([A-Za-z_][A-Za-z0-9_]*)(\(\)\.|#|\.)$", n["id"])
+            if name:
+                named.setdefault(name.group(1), []).append(n["id"])
+    for n in nodes:
+        if not n.get("file") or n.get("line") is None:
+            continue
+        with open(os.path.join(root, n["file"]), encoding="utf-8") as f:
+            text = "".join(f.readlines()[n["line"] - 1:n.get("end_line", n["line"])])
+        text = re.sub(r"//[^\n]*", "", text)
+        words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+        seen = {d for w in words & set(named) for d in named[w] if d != n["id"]}
+        n["deps"] = sorted(set(n.get("deps", [])) | seen)
+
+
 def graph(tree):
     """{object id: {lang, file, line, end_line, test, entry, deps, key}} of the checkout `tree`."""
     sys.path.insert(0, os.path.join(os.environ["FORMS"], "tools", "proof-plan"))
@@ -30,6 +53,7 @@ def graph(tree):
         index = os.path.join(d, "index.scip")
         run(os.environ.get("RUST_ANALYZER", "rust-analyzer"), "scip", ".", "--output", index, cwd=crate)
         rust = json.loads(run(os.environ["SCIPDEPS"], index, crate))
+    name_edges(rust["nodes"], crate)
     out = {}
     for lang, prefix, g in (("go", "", go), ("rust", "rust/", rust)):
         keys = merkle.keys(g)[0]

@@ -1,7 +1,7 @@
 name: pipeline
 # source DAG -> Planner -> one stack per test kind -> runners -> evaluator -> CI root (ci/README.md)
 #   full     started by hand: no base
-#   release  a v* tag: always full
+#   (a v* tag runs no test: release.yml checks what ran here)
 #   (a push to another branch gets advisory feedback: commit.yml)
 #   main     push to main (a merged pull request): full
 #   (pull requests into main are judged by gate.yml)
@@ -16,7 +16,6 @@ on:
         default: full
   push:
     branches: ["main"]
-    tags: ["v*"]
   schedule:
     - cron: "0 1 * * *"
 permissions:
@@ -91,7 +90,7 @@ jobs:
           args=()
           case $EVENT in
           workflow_dispatch) args=(--mode full) ;;
-          push) if [ "$GITHUB_REF_TYPE" = tag ]; then args=(--mode release); else args=(--mode full); fi ;;
+          push) args=(--mode full) ;;
           schedule)
             last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pipeline.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
             args=(--mode nightly --base "$last") ;;
@@ -212,6 +211,8 @@ jobs:
     permissions:
       contents: write   # deletes the claim refs of the run
       actions: read
+      id-token: write      # signs the attestation of the CI root
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -253,12 +254,16 @@ jobs:
           set -o pipefail
           [ "$WANTED" = nightly ] && EVENT=schedule
           args=(--mode full)
-          [ "$EVENT" = push ] && [ "$GITHUB_REF_TYPE" = tag ] && args=(--mode release)
           if [ "$EVENT" = schedule ]; then
             last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pipeline.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
             args=(--mode nightly --base "$last")
           fi
           python3 ci/pipeline.py root "${args[@]}" --stacks "$RUNNER_TEMP/stacks" --results "$RUNNER_TEMP/results" --weights "$RUNNER_TEMP/weights/weights.json" --out "$RUNNER_TEMP/root" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Attest the CI root (only of main, and only when every node is true)
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/root/bundle.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: ${{ always() }}
         with:

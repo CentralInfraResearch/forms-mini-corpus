@@ -1,4 +1,5 @@
 """The decisions of the Planner, the stacks and the evaluator, without any toolchain."""
+import datetime
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import faults  # noqa: E402
 import feedback  # noqa: E402
 import pipeline  # noqa: E402
 import planner  # noqa: E402
+import release  # noqa: E402
 import quality  # noqa: E402
 import stacks  # noqa: E402
 
@@ -155,6 +157,45 @@ class Shards(unittest.TestCase):
         self.assertEqual(len(split), 2 * len(whole))
         self.assertEqual(len({i["id"] for i in split}), len(split))
         self.assertEqual(sum(i["seconds"] for i in split), sum(i["seconds"] for i in whole))
+
+
+class Release(unittest.TestCase):
+    NOW = datetime.datetime(2027, 1, 2, 12, tzinfo=datetime.timezone.utc)
+
+    def bundle(self, commit="c1"):
+        doc = {"objects": {n: {"result": {"status": "success"}, "inputs": {}} for n in release.NODES}}
+        doc["objects"]["run"]["inputs"] = {"commit": commit}
+        return doc
+
+    def run_of(self, **changed):
+        return dict({"head_branch": "main", "event": "push", "conclusion": "success", "head_sha": "c1",
+                     "updated_at": "2027-01-02T01:00:00Z"}, **changed)
+
+    def test_the_root_must_be_complete_true_and_of_the_commit(self):
+        self.assertEqual(release.bundle_problems(self.bundle(), "c1"), [])
+        self.assertIn("another commit", release.bundle_problems(self.bundle("c0"), "c1")[0])
+        failed = self.bundle()
+        failed["objects"]["fuzz-go"]["result"]["status"] = "failure"
+        self.assertIn("fuzz-go failed", release.bundle_problems(failed, "c1")[0])
+        del failed["objects"]["seeded"]
+        self.assertIn("no node seeded", release.bundle_problems(failed, "c1")[0])
+
+    def test_only_a_successful_run_on_main_is_evidence(self):
+        bad = [self.run_of(head_branch="x"), self.run_of(event="schedule"), self.run_of(conclusion="failure")]
+        self.assertEqual(release.full_runs(bad), [])
+        self.assertEqual(len(release.full_runs(bad + [self.run_of()])), 1)
+
+    def test_the_scan_is_of_today_and_of_these_manifests(self):
+        same = lambda sha: "m"
+        self.assertIsNotNone(release.fresh_scan([self.run_of()], "m", same, self.NOW))
+        self.assertIsNone(release.fresh_scan([self.run_of(updated_at="2027-01-01T11:00:00Z")], "m", same, self.NOW))
+        self.assertIsNone(release.fresh_scan([self.run_of()], "other", same, self.NOW))
+
+    def test_a_finding_of_the_commit_or_of_the_last_nightly_blocks(self):
+        def finding(run, sha, name="fuzz-findings-fuzz-go-0"):
+            return {"name": name, "workflow_run": {"id": run, "head_sha": sha}}
+        self.assertEqual(len(release.open_findings([finding(1, "c1"), finding(2, "c0"), finding(3, "c0")], "c1", 2)), 2)
+        self.assertEqual(release.open_findings([finding(1, "c0"), finding(2, "c1", "ci-root")], "c1", None), [])
 
 
 class SecondEngine(unittest.TestCase):

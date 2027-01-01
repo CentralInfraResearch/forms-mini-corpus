@@ -131,7 +131,8 @@ def branch_coverage(root, tmp):
     scope, tools = (os.path.join(forms, "coverage", n) for n in ("scope.yaml", "tools.yaml"))
     runs = {"go": ([os.environ.get("GOBRANCH", "gobranch"), "run", "-C", "."], "go", {"GOTOOLCHAIN": GOBRANCH_TOOLCHAIN}, "-o"),
             "rust": ([os.environ.get("RUSTBRANCH", "rustbranch"), "run", "--dir", "rust"], ".",
-                     {"RUSTUP_TOOLCHAIN": RUSTBRANCH_TOOLCHAIN, "CARGO_TARGET_DIR": os.path.join(tmp, "branch")}, "--out")}
+                     {"RUSTUP_TOOLCHAIN": RUSTBRANCH_TOOLCHAIN, "CARGO_TARGET_DIR": os.path.join(tmp, "branch"),
+                      "CIC_FORMS_ROOT": root}, "--out")  # the crate is copied alone: testdata through this}
     reports = {}
     for lang, (cmd, where, env, flag) in runs.items():
         raw, reports[lang] = (os.path.join(tmp, "%s-%s.json" % (lang, n)) for n in ("run", "report"))

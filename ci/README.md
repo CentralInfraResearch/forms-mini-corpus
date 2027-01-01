@@ -117,3 +117,5 @@ from `pipeline.yml`; the same manifests were scanned within 24 hours; no input b
 nightly. To ask before tagging: `gh workflow run release.yml -f commit=<sha>`. The CI root artifact is kept 90 days, so an older commit
 cannot be released.
 
+
+Measured times and what was not shown: [RESULTS.md](RESULTS.md).

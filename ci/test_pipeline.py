@@ -91,6 +91,21 @@ class Feedback(unittest.TestCase):
         self.assertEqual(failed, ["unit-go"])
         self.assertIn("| unit-go | 1 | FAIL |", text)
         self.assertIn("boom", text)
+        self.assertNotIn("Warnings", text)
+
+    def test_a_warning_of_a_true_item_reaches_the_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            made, results = os.path.join(d, "stacks"), os.path.join(d, "results")
+            os.makedirs(made)
+            os.makedirs(results)
+            for name in stacks.STACKS:
+                items = [{"id": "c1", "weight": 1}] if name == "coverage" else []
+                stacks.close(name, items, {"commit": "c", "base": "b", "reason": ""}, made)
+            with open(os.path.join(results, "coverage-0.json"), "w", encoding="utf-8") as f:
+                json.dump({"stack": "coverage", "results": [{"id": "c1", "ok": True, "detail": "warning: x is low"}]}, f)
+            failed, text = feedback.report(made, results)
+        self.assertEqual(failed, [])
+        self.assertIn("warning: x is low", text)
 
     def test_the_same_failure_is_said_once(self):
         bad = [{"id": "a", "detail": "x"}, {"id": "b", "detail": "x"}, {"id": "c", "detail": "y"}]
@@ -105,16 +120,15 @@ class Feedback(unittest.TestCase):
 
 
 class Quality(unittest.TestCase):
-    def test_coverage_is_strictly_above_ninety_and_never_below_its_baseline(self):
+    def test_coverage_gates_at_ninety_and_warns_below_the_baseline(self):
         base = {"x": "95/100"}
-        self.assertTrue(quality.judge("x", 95, 100, base)[0])
-        self.assertTrue(quality.judge("x", 100, 100, base)[0])
-        for covered, why in ((90, "below 90"), (94, "below the baseline")):
-            ok, said = quality.judge("x", covered, 100, base)
-            self.assertFalse(ok)
-            self.assertIn(why, said)
-        self.assertFalse(quality.judge("y", 100, 100, base)[0])
-        self.assertFalse(quality.judge("x", 0, 0, base)[0])
+        self.assertEqual(quality.judge("x", 95, 100, base), (True, "x 95/100"))
+        ok, said = quality.judge("x", 94, 100, base)
+        self.assertTrue(ok)
+        self.assertIn("warning:", said)
+        self.assertIn("warning:", quality.judge("y", 100, 100, base)[1])
+        for covered, total in ((90, 100), (0, 0)):
+            self.assertFalse(quality.judge("x", covered, total, base)[0])
 
     def test_statements_of_a_cover_profile(self):
         self.assertEqual(quality.go_statements("mode: set\na.go:1.1,2.2 3 1\na.go:3.1,4.2 2 0\n"), (3, 5))

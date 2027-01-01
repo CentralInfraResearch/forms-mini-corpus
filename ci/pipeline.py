@@ -473,7 +473,8 @@ def root(a):
         template.append({"id": name, "needs": [], "definition_digest": definition(commit, name)})
         evidence[name] = {"inputs": {"environment": environment},
                           "result": {"status": "success" if ok else "failure", "digest": stacks.digest(ok)}}
-        print("| %s | %d | %s | %s |" % (name, doc["header"]["item_count"], str(ok).lower(), why))
+        warned = "; ".join(sorted(r["detail"] for r in by_stack.get(name, []) if r["ok"] and "warning:" in r.get("detail", "")))
+        print("| %s | %d | %s | %s |" % (name, doc["header"]["item_count"], str(ok).lower(), why or warned))
     request = json.dumps({"template": {"workflow": "pipeline", "steps": template}, "evidence": evidence})
     cidag = os.environ["CIDAG"]
     bundle = subprocess.run([cidag, "build"], input=request, capture_output=True, text=True, check=True).stdout

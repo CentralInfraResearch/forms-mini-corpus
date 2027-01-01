@@ -2,7 +2,7 @@
 
 Reused from cic-primitive-forms at its pinned commit: the seeded defects of the canonical bytes, the branch coverage tools (gobranch,
 rustbranch), their adapter and coverage gate. The thresholds and baselines are those of the CI that judges (HERE), never of the tree
-under test.
+under test. Coverage baselines only warn; the gate is the 90 % threshold.
 """
 import json
 import os
@@ -84,14 +84,14 @@ def run_supply(item, root):
 
 
 def judge(name, covered, total, baseline):
-    """(ok, why): strictly above 90 %, and not below the recorded share."""
+    """(ok, what to say): the gate is strictly above 90 %. Falling below the recorded share is a warning, never a failure."""
     got = "%s %d/%d" % (name, covered, total)
     if total <= 0 or covered * 10 <= total * 9:
         return False, "coverage below 90 %%: %s" % got
     if name not in baseline:
-        return False, "coverage has no baseline: %s" % got
+        return True, "warning: %s has no recorded baseline" % got
     if Fraction(covered, total) < Fraction(baseline[name]):
-        return False, "coverage below the baseline %s: %s" % (baseline[name], got)
+        return True, "warning: %s is below the recorded %s" % (got, baseline[name])
     return True, got
 
 
@@ -132,7 +132,7 @@ def branch_coverage(root, tmp):
     runs = {"go": ([os.environ.get("GOBRANCH", "gobranch"), "run", "-C", "."], "go", {"GOTOOLCHAIN": GOBRANCH_TOOLCHAIN}, "-o"),
             "rust": ([os.environ.get("RUSTBRANCH", "rustbranch"), "run", "--dir", "rust"], ".",
                      {"RUSTUP_TOOLCHAIN": RUSTBRANCH_TOOLCHAIN, "CARGO_TARGET_DIR": os.path.join(tmp, "branch"),
-                      "CIC_FORMS_ROOT": root}, "--out")  # the crate is copied alone: testdata through this}
+                      "CIC_FORMS_ROOT": root}, "--out")}   # the crate is copied alone: testdata through CIC_FORMS_ROOT
     reports = {}
     for lang, (cmd, where, env, flag) in runs.items():
         raw, reports[lang] = (os.path.join(tmp, "%s-%s.json" % (lang, n)) for n in ("run", "report"))

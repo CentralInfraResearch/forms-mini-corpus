@@ -122,6 +122,9 @@ def report(stack_dir, results_dir, skipped=()):
             failed.append((name, blocks(name, bad) or ["**%s**: %s" % (name, why)]))
     for _, said in failed:
         text += [""] + said
+    warned = [r["detail"] for rows in by_stack.values() for r in rows if r["ok"] and "warning:" in r.get("detail", "")]
+    if warned:
+        text += ["", "**Warnings**"] + ["- " + w for w in sorted(warned)]
     return [n for n, _ in failed], "\n".join(text)
 
 

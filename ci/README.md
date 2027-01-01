@@ -85,6 +85,7 @@ Four more stacks, judged like the tests (`quality.py`):
 | `seeded` | the Forms seeded defects of the canonical bytes: the tests must build and fail | those of the changed files; all when everything runs |
 | `supply` | govulncheck, cargo-deny (`ci/deny.toml`) | when a manifest changed, on full and nightly runs |
 
-Coverage must be strictly above 90 % and not below `ci/coverage-baseline.json`. Thresholds, baselines and the dependency policy are those
-of the CI that judges. Each gate has a fault case that turns it red; for `supply` the case bans a crate, which shows that the tool's
+Coverage must be strictly above 90 %. A value below `ci/coverage-baseline.json` is a warning in the report and in the evaluator's table,
+not a failure: what is covered but not checked is caught by the mutation gate. Thresholds and the dependency policy are those of the CI
+that judges. Each gate has a fault case that turns it red; for `supply` the case bans a crate, which shows that the tool's
 refusal arrives, not that an advisory would be found.

@@ -12,6 +12,7 @@ import faults  # noqa: E402
 import feedback  # noqa: E402
 import pipeline  # noqa: E402
 import planner  # noqa: E402
+import quality  # noqa: E402
 import stacks  # noqa: E402
 
 
@@ -101,6 +102,30 @@ class Feedback(unittest.TestCase):
         self.assertEqual([i["id"] for i in stacks.fuzz("go", ["go:formsmini/go.NumericProfileToken"], False)], ["go:numeric"])
         self.assertEqual(stacks.fuzz("rust", ["go:formsmini/go.NumericProfileToken"], False), [])
         self.assertEqual(len(stacks.fuzz("rust", [], True)), 2)
+
+
+class Quality(unittest.TestCase):
+    def test_coverage_is_strictly_above_ninety_and_never_below_its_baseline(self):
+        base = {"x": "95/100"}
+        self.assertTrue(quality.judge("x", 95, 100, base)[0])
+        self.assertTrue(quality.judge("x", 100, 100, base)[0])
+        for covered, why in ((90, "below 90"), (94, "below the baseline")):
+            ok, said = quality.judge("x", covered, 100, base)
+            self.assertFalse(ok)
+            self.assertIn(why, said)
+        self.assertFalse(quality.judge("y", 100, 100, base)[0])
+        self.assertFalse(quality.judge("x", 0, 0, base)[0])
+
+    def test_statements_of_a_cover_profile(self):
+        self.assertEqual(quality.go_statements("mode: set\na.go:1.1,2.2 3 1\na.go:3.1,4.2 2 0\n"), (3, 5))
+
+    def test_defects_and_dependency_checks_follow_the_change(self):
+        found = [("go", "d", "go/canonical.go", [("a", "b")])]
+        self.assertEqual(quality.seeded(found, {"go/node.go"}, False), [])
+        self.assertEqual(len(quality.seeded(found, {"go/canonical.go"}, False)), 1)
+        self.assertEqual(quality.supply({"go/node.go"}, False), [])
+        self.assertEqual(len(quality.supply({"rust/Cargo.lock"}, False)), 2)
+        self.assertEqual(len(quality.supply(set(), True)), 2)
 
 
 class Gate(unittest.TestCase):

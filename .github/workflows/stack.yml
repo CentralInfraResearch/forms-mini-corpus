@@ -52,37 +52,25 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
-      - name: Components
-        if: ${{ startsWith(matrix.stack, 'mutation-') || matrix.stack == 'faults' }}
-        uses: ./.github/actions/components
-      - name: Tool, objmutexec
-        if: ${{ matrix.stack == 'mutation-go' || matrix.stack == 'faults' }}
-        run: |
-          (cd "$RELAY/tools/objmutexec" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/objmutexec" .)
-          echo "OBJMUTEXEC=$RUNNER_TEMP/objmutexec" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/components
+      - name: Tools of the stack
+        run: bash ci/tools.sh ${{ matrix.stack }}
       - if: ${{ matrix.stack == 'mutation-rust' || matrix.stack == 'faults' }}
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
         with:
           tool: cargo-mutants@27.1.0
-      - name: Fuzz toolchain
-        if: ${{ matrix.stack == 'fuzz-rust' || matrix.stack == 'faults' }}
-        run: rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal
       - if: ${{ matrix.stack == 'fuzz-rust' || matrix.stack == 'faults' }}
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
         with:
-          tool: cargo-fuzz
-      - name: Graph extractors, go-mutants and cidag (the faults run the whole pipeline)
-        if: ${{ matrix.stack == 'faults' }}
-        run: |
-          rustup component add rust-analyzer --toolchain "$RUST_TOOLCHAIN"
-          for x in typeddeps scipdeps; do (cd "$FORMS/tools/proof-plan/extractor/$x" && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/$x" .); done
-          GOBIN="$RUNNER_TEMP/bin" go install "$GO_MUTANTS"
-          (cd "$RELAY" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/bin/cidag" ./tools/cidag)
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "TYPEDDEPS=$RUNNER_TEMP/bin/typeddeps" >> "$GITHUB_ENV"
-          echo "SCIPDEPS=$RUNNER_TEMP/bin/scipdeps" >> "$GITHUB_ENV"
-          echo "CIDAG=$RUNNER_TEMP/bin/cidag" >> "$GITHUB_ENV"
-          echo "RUST_ANALYZER=$(rustup which --toolchain "$RUST_TOOLCHAIN" rust-analyzer)" >> "$GITHUB_ENV"
+          tool: cargo-fuzz@0.13.2
+      - if: ${{ matrix.stack == 'coverage' || matrix.stack == 'faults' }}
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
+        with:
+          tool: cargo-llvm-cov@0.9.1
+      - if: ${{ matrix.stack == 'supply' || matrix.stack == 'faults' }}
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
+        with:
+          tool: cargo-deny@0.22.3
       - name: Take from the stack until it is empty
         env:
           QUEUE_TOKEN: ${{ inputs.subject == '' && github.token || '' }}

@@ -103,6 +103,10 @@ jobs:
       mutation: ${{ steps.plan.outputs.mutation }}
       differential: ${{ steps.plan.outputs.differential }}
       fuzz: ${{ steps.plan.outputs.fuzz }}
+      lint: ${{ steps.plan.outputs.lint }}
+      coverage: ${{ steps.plan.outputs.coverage }}
+      seeded: ${{ steps.plan.outputs.seeded }}
+      supply: ${{ steps.plan.outputs.supply }}
       faults: ${{ steps.plan.outputs.faults }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -121,7 +125,7 @@ jobs:
           cache: false
       - name: Rust toolchain with rust-analyzer
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rust-analyzer
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
         with:
           tool: cargo-mutants@27.1.0
       - name: Graph extractors (cic-primitive-forms) and go-mutants
@@ -181,6 +185,38 @@ jobs:
       subject: ${{ needs.resolve.outputs.sha }}
       matrix: ${{ needs.plan.outputs.fuzz }}
 
+  lint:
+    needs: [resolve, plan]
+    if: ${{ needs.plan.outputs.lint != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ needs.resolve.outputs.sha }}
+      matrix: ${{ needs.plan.outputs.lint }}
+
+  coverage:
+    needs: [resolve, plan]
+    if: ${{ needs.plan.outputs.coverage != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ needs.resolve.outputs.sha }}
+      matrix: ${{ needs.plan.outputs.coverage }}
+
+  seeded:
+    needs: [resolve, plan]
+    if: ${{ needs.plan.outputs.seeded != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ needs.resolve.outputs.sha }}
+      matrix: ${{ needs.plan.outputs.seeded }}
+
+  supply:
+    needs: [resolve, plan]
+    if: ${{ needs.plan.outputs.supply != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      subject: ${{ needs.resolve.outputs.sha }}
+      matrix: ${{ needs.plan.outputs.supply }}
+
   faults:
     needs: [resolve, plan]
     if: ${{ needs.plan.outputs.faults != '[]' }}
@@ -191,7 +227,7 @@ jobs:
 
   root:
     name: verdict
-    needs: [resolve, check, candidate, plan, unit, mutation, differential, fuzz, faults]
+    needs: [resolve, check, candidate, plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

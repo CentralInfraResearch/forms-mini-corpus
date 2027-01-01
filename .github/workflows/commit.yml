@@ -29,6 +29,10 @@ jobs:
       mutation: ${{ steps.plan.outputs.mutation }}
       differential: ${{ steps.plan.outputs.differential }}
       fuzz: ${{ steps.plan.outputs.fuzz }}
+      lint: ${{ steps.plan.outputs.lint }}
+      coverage: ${{ steps.plan.outputs.coverage }}
+      seeded: ${{ steps.plan.outputs.seeded }}
+      supply: ${{ steps.plan.outputs.supply }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -41,7 +45,7 @@ jobs:
           cache: false
       - name: Rust toolchain with rust-analyzer
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rust-analyzer
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
         with:
           tool: cargo-mutants@27.1.0
       - name: Graph extractors (cic-primitive-forms) and go-mutants
@@ -101,9 +105,37 @@ jobs:
     with:
       matrix: ${{ needs.plan.outputs.fuzz }}
 
+  lint:
+    needs: plan
+    if: ${{ needs.plan.outputs.lint != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.lint }}
+
+  coverage:
+    needs: plan
+    if: ${{ needs.plan.outputs.coverage != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.coverage }}
+
+  seeded:
+    needs: plan
+    if: ${{ needs.plan.outputs.seeded != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.seeded }}
+
+  supply:
+    needs: plan
+    if: ${{ needs.plan.outputs.supply != '[]' }}
+    uses: ./.github/workflows/stack.yml
+    with:
+      matrix: ${{ needs.plan.outputs.supply }}
+
   report:
     name: feedback (report, lint, coverage)
-    needs: [plan, unit, mutation, differential, fuzz]
+    needs: [plan, unit, mutation, differential, fuzz, lint, coverage, seeded, supply]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -116,11 +148,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - name: Rust toolchain with the lint and coverage components
+      - name: Rust toolchain with the coverage component
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy,llvm-tools-preview
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           rustup default "$RUST_TOOLCHAIN"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
         with:
           tool: cargo-llvm-cov@0.9.1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0

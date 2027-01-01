@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Advisory feedback on one change: lint, coverage of the changed lines, the affected stacks, one report. It gates nothing and is no
+"""Advisory feedback on one change: the affected stacks, quality gates included, the changed lines no test runs, one report. It gates nothing and is no
 evidence. `local` does the same on the working tree before a commit; `setup` fetches and builds what it needs.
 """
 import argparse
@@ -18,11 +18,6 @@ import stacks  # noqa: E402
 
 ROOT, HERE = pipeline.ROOT, pipeline.HERE
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "forms-mini-ci")
-LINTS = (("gofmt", ".", ["gofmt", "-l", "go", "ci"]), ("go vet", ".", ["go", "vet", "./go/...", "./ci/..."]),
-         ("rustfmt", "rust", ["cargo", "fmt", "--check"]),
-         ("clippy", "rust", ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]))
-
-
 def command(cmd, cwd=ROOT, env=None):
     """(returncode or None when the tool is not there, output)."""
     try:
@@ -33,16 +28,6 @@ def command(cmd, cwd=ROOT, env=None):
     if p.returncode and re.search(r"no such (sub)?command|is not installed", out):
         return None, out.strip().splitlines()[0]
     return p.returncode, out
-
-
-def lint():
-    """[(name, "ok" | "FAIL" | "not run", output)]."""
-    rows = []
-    for name, where, cmd in LINTS:
-        code, out = command(cmd, os.path.join(ROOT, where))
-        bad = code not in (0, None) or (name == "gofmt" and code == 0 and out.strip())
-        rows.append((name, "not run" if code is None else "FAIL" if bad else "ok", out.strip()[-1500:]))
-    return rows
 
 
 def changed_lines(diff):
@@ -153,14 +138,10 @@ def conclude(a):
     failed, text = report(a.stacks, a.results, a.skip)
     with open(os.path.join(a.stacks, "unit-go.json"), encoding="utf-8") as f:
         base = json.load(f)["header"]["base"]
-    rows = lint()
-    text += "\n\n| lint | result |\n|---|---|\n" + "\n".join("| %s | %s |" % (n, s) for n, s, _ in rows)
-    text += "".join("\n\n**%s**\n```\n%s\n```" % (n, o) for n, s, o in rows if s == "FAIL")
     text += "\n\n| coverage | lines | changed lines not covered |\n|---|---|---|"
     for lang, percent, missed, note in coverage(base):
         text += "\n| %s | %s | %s |" % (lang, note or "%.1f%%" % percent,
                                         "; ".join("%s: %s" % (f, ", ".join(map(str, m))) for f, m in missed.items()) or "-")
-    failed += [n for n, s, _ in rows if s == "FAIL"]
     summary(text + "\n\n" + ("**Fails here:** " + ", ".join(failed) if failed else "**Everything that ran passed.**"))
     raise SystemExit(1 if failed else 0)
 
@@ -200,8 +181,11 @@ def setup(_):
         print("built", name)
     with open(os.path.join(HERE, ".github", "workflows", "pipeline.yml"), encoding="utf-8") as f:
         module = re.search(r"GO_MUTANTS: (\S+)", f.read()).group(1)
-    subprocess.run(["go", "install", module], env=dict(os.environ, GOBIN=bins), check=True)
-    print("installed go-mutants; also wanted on PATH: rust-analyzer, cargo-mutants (cargo-llvm-cov, cargo-fuzz are optional)")
+    with open(os.path.join(HERE, "ci", "tools.sh"), encoding="utf-8") as f:
+        analysers = re.findall(r"goinstall (\S+@v\S+)", f.read())
+    for tool in (module, *analysers):
+        subprocess.run(["go", "install", tool], env=dict(os.environ, GOBIN=bins), check=True)
+    print("installed go-mutants; also wanted on PATH: rust-analyzer, cargo-mutants (cargo-llvm-cov, cargo-deny, cargo-fuzz, gobranch and rustbranch are optional)")
 
 
 def missing(env):
@@ -212,6 +196,12 @@ def missing(env):
     if lacking:
         return "missing: %s (run `python3 ci/feedback.py setup`)" % ", ".join(lacking), []
     skip = ["faults"]
+    if not (has("staticcheck") and has("deadcode")):
+        skip.append("lint")
+    if not (has("govulncheck") and has("cargo-deny")):
+        skip.append("supply")
+    if not (has("gobranch") and has("rustbranch") and command(["cargo", "llvm-cov", "--version"], env=env)[0] == 0):
+        skip.append("coverage")
     if not (has("go-mutants") and os.path.exists(env["OBJMUTEXEC"])):
         skip.append("mutation-go")
     if not has("cargo-mutants"):

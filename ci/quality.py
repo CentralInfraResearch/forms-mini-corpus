@@ -1,0 +1,193 @@
+"""The quality gates, as stacks beside the tests: lint, coverage, seeded defects, supply chain. The items and how one item is judged.
+
+Reused from cic-primitive-forms at its pinned commit: the seeded defects of the canonical bytes, the branch coverage tools (gobranch,
+rustbranch), their adapter and coverage gate. The thresholds and baselines are those of the CI that judges (HERE), never of the tree
+under test.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from fractions import Fraction
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STACKS = ("lint", "coverage", "seeded", "supply")
+STATICCHECK_CHECKS = "all,-ST1000,-ST1003,-ST1016,-ST1020,-ST1021,-ST1022"   # the defaults, so that the tree cannot narrow them
+# name: (directory, command, whether any output is a finding)
+LINTS = {
+    "gofmt": (".", ["gofmt", "-l", "go", "ci"], True),
+    "go-vet": (".", ["go", "vet", "./go/...", "./ci/..."], False),
+    "staticcheck": (".", ["staticcheck", "-checks=" + STATICCHECK_CHECKS, "./go/...", "./ci/..."], False),
+    "deadcode": (".", ["deadcode", "-test", "./go/...", "./ci/..."], True),
+    "rustfmt": ("rust", ["cargo", "fmt", "--check"], False),
+    "clippy": ("rust", ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], False),
+}
+SEEDED_FILES = ("go/canonical.go", "rust/src/canonical.rs")   # the files whose Forms defects apply here; one that no longer does fails
+GOBRANCH_TOOLCHAIN = "go1.27.2"
+RUSTBRANCH_TOOLCHAIN = "nightly-2026-10-17"
+MANIFEST_FILES = ("go.mod", "go.sum", "rust/Cargo.toml", "rust/Cargo.lock")
+
+
+def lint():
+    return [{"id": "lint:" + name, "weight": 10, "tool": name} for name in LINTS]
+
+
+def coverage():
+    return [{"id": "coverage:" + what, "weight": 20, "what": what} for what in ("line-go", "line-rust", "branch")]
+
+
+def defects():
+    """[(language, name, file, [(old, new)])] of the Forms seeded defects that belong to SEEDED_FILES."""
+    sys.path.insert(0, os.path.join(os.environ["FORMS"], "tools"))
+    import seeded_defects
+
+    rows = [(d[0], d[1], "%s/%s" % (d[0], d[2]), d[3]) for d in seeded_defects.DEFECTS]
+    return [r for r in rows if r[2] in SEEDED_FILES]
+
+
+def seeded(found, changed_files, everything):
+    """The defects of the changed files; all of them when everything is affected."""
+    return [{"id": "seeded:%s:%s" % (lang, name), "weight": 3, "lang": lang, "file": path, "edits": edits}
+            for lang, name, path, edits in found if everything or path in changed_files]
+
+
+def supply(changed_files, everything):
+    """The dependency checks, when a manifest changed or everything runs."""
+    if not everything and not set(MANIFEST_FILES) & set(changed_files):
+        return []
+    return [{"id": "supply:" + tool, "weight": 10, "tool": tool} for tool in ("govulncheck", "cargo-deny")]
+
+
+def command(cmd, cwd, env=None):
+    """(returncode, output); a missing tool is a failure, never a pass."""
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, **(env or {})), capture_output=True, text=True)
+    except FileNotFoundError:
+        return 127, "not installed: " + cmd[0]
+    return p.returncode, p.stdout + p.stderr
+
+
+def run_lint(item, root):
+    where, cmd, silent = LINTS[item["tool"]]
+    code, out = command(cmd, os.path.join(root, where))
+    ok = code == 0 and not (silent and out.strip())
+    return ok, "" if ok else out[-2000:]
+
+
+def run_supply(item, root):
+    cmd = (["govulncheck", "./..."] if item["tool"] == "govulncheck" else
+           ["cargo", "deny", "--manifest-path", "rust/Cargo.toml", "check", "--config", os.path.join(HERE, "ci", "deny.toml"),
+            "advisories", "bans", "sources"])
+    code, out = command(cmd, root)
+    return code == 0, "" if code == 0 else out[-2000:]
+
+
+def judge(name, covered, total, baseline):
+    """(ok, why): strictly above 90 %, and not below the recorded share."""
+    got = "%s %d/%d" % (name, covered, total)
+    if total <= 0 or covered * 10 <= total * 9:
+        return False, "coverage below 90 %%: %s" % got
+    if name not in baseline:
+        return False, "coverage has no baseline: %s" % got
+    if Fraction(covered, total) < Fraction(baseline[name]):
+        return False, "coverage below the baseline %s: %s" % (baseline[name], got)
+    return True, got
+
+
+def go_statements(profile):
+    """(covered, total) statements of a Go cover profile."""
+    rows = [line.split(" ")[-2:] for line in profile.splitlines()[1:]]
+    return sum(int(n) for n, count in rows if int(count)), sum(int(n) for n, _ in rows)
+
+
+def baseline():
+    with open(os.path.join(HERE, "ci", "coverage-baseline.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def run_coverage(item, root, tmp):
+    what, out = item["what"], os.path.join(tmp, item["what"] + ".out")
+    if what == "line-go":
+        code, output = command(["go", "test", "-count=1", "-coverprofile=" + out, "./go"], root)
+        if code:
+            return False, output[-2000:]
+        with open(out, encoding="utf-8") as f:
+            return judge(what, *go_statements(f.read()), baseline())
+    if what == "line-rust":
+        code, output = command(["cargo", "llvm-cov", "--locked", "--json", "--summary-only", "--output-path", out], os.path.join(root, "rust"))
+        if code:
+            return False, output[-2000:]
+        with open(out, encoding="utf-8") as f:
+            lines = json.load(f)["data"][0]["totals"]["lines"]
+        return judge(what, lines["covered"], lines["count"], baseline())
+    return branch_coverage(root, tmp)
+
+
+def branch_coverage(root, tmp):
+    """The branch coverage of both languages with the Forms tools and gate, then the baseline."""
+    forms = os.environ["FORMS"]
+    commit = command(["git", "rev-parse", "HEAD"], root)[1].strip()
+    scope, tools = (os.path.join(forms, "coverage", n) for n in ("scope.yaml", "tools.yaml"))
+    runs = {"go": ([os.environ.get("GOBRANCH", "gobranch"), "run", "-C", "."], "go", {"GOTOOLCHAIN": GOBRANCH_TOOLCHAIN}, "-o"),
+            "rust": ([os.environ.get("RUSTBRANCH", "rustbranch"), "run", "--dir", "rust"], ".",
+                     {"RUSTUP_TOOLCHAIN": RUSTBRANCH_TOOLCHAIN, "CARGO_TARGET_DIR": os.path.join(tmp, "branch")}, "--out")}
+    reports = {}
+    for lang, (cmd, where, env, flag) in runs.items():
+        raw, reports[lang] = (os.path.join(tmp, "%s-%s.json" % (lang, n)) for n in ("run", "report"))
+        for step, cwd, extra in (
+                ([*cmd, flag, raw], os.path.join(root, where), env),
+                ([sys.executable, os.path.join(forms, "tools", "branchcov", "adapter.py"), lang, "--run", raw, "--root", root,
+                  "--module-dir", lang, "--scope", scope, "--commit", commit, "--out", reports[lang]], root, None)):
+            code, output = command(step, cwd, extra)
+            if code:
+                return False, "%s branch measurement: %s" % (lang, output[-1500:])
+    code, output = command([sys.executable, os.path.join(forms, "tools", "coverage_gate.py"), "check", "--root", root, "--scope", scope,
+                            "--tools", tools, "--commit", commit, "--report", "rust=" + reports["rust"], "--report", "go=" + reports["go"]], root)
+    if code:
+        return False, "coverage gate: " + output[-1500:]
+    verdicts = []
+    for lang, path in reports.items():
+        with open(path, encoding="utf-8") as f:
+            totals = json.load(f)["totals"]
+        verdicts.append(judge("branch-" + lang, totals["covered"], totals["total"], baseline()))
+    return all(ok for ok, _ in verdicts), "; ".join(why for _, why in verdicts)
+
+
+class Seeded:
+    """A copy of the tree into which one defect at a time is put: the tests must build and fail."""
+
+    def __init__(self, root, tmp):
+        self.tree = os.path.join(tmp, "seeded")
+        shutil.copytree(root, self.tree, ignore=shutil.ignore_patterns(".git", "target"))
+        self.env = {"CARGO_TARGET_DIR": os.path.join(tmp, "seeded-target")}
+        self.clean = {}
+
+    def tests(self, lang, build_only=False):
+        cmd, where = ((["go", "test", "-count=1", *(["-run", "^$"] if build_only else []), "./go"], ".") if lang == "go" else
+                      (["cargo", "test", "--locked", *(["--no-run"] if build_only else [])], "rust"))
+        return command(cmd, os.path.join(self.tree, where), self.env)
+
+    def __call__(self, item):
+        lang, path = item["lang"], os.path.join(self.tree, item["file"])
+        if lang not in self.clean:
+            self.clean[lang] = self.tests(lang)
+        if self.clean[lang][0]:
+            return False, "the tests do not pass without a defect: " + self.clean[lang][1][-1500:]
+        with open(path, encoding="utf-8") as f:
+            original = f.read()
+        text = original
+        for old, new in item["edits"]:
+            if text.count(old) != 1:
+                return False, "the defect no longer applies to %s" % item["file"]
+            text = text.replace(old, new)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            code, out = self.tests(lang, build_only=True)
+            if code:
+                return False, "the defect does not build: " + out[-1500:]
+            return (True, "") if self.tests(lang)[0] else (False, "the defect survived the tests")
+        finally:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(original)

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 
+import quality
 from faults import CASES
 from planner import reach, run
 
@@ -22,8 +23,8 @@ DIFF_OPS = {   # every library object the two dumpers call for an operation
                   "rust:canonical/canonical_bytes().", "rust:canonical/canonical_digest()."),
     "numeric": ("go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token()."),
 }
-KINDS = ("unit", "mutation", "differential", "fuzz", "faults")
-STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust", "faults")
+KINDS = ("unit", "mutation", "differential", "fuzz", "faults") + quality.STACKS
+STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust", "faults") + quality.STACKS
 
 
 def digest(value):

@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""plan -> stacks -> runners -> evaluator -> CI root. See ci/README.md."""
+import argparse
+import base64
+import concurrent.futures as cf
+import hashlib
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import planner  # noqa: E402
+import stacks  # noqa: E402
+from planner import run  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CI_PATHS = (".github", "ci")
+DATA_PATHS = ("testdata",)
+MANIFESTS = ("go.mod", "rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml")
+FUZZ_NIGHTLY = "nightly-2026-10-17"
+
+
+def tree_digest(commit, paths):
+    """Digest of the committed content of `paths` at `commit`."""
+    return stacks.digest(run("git", "ls-tree", "-r", commit, "--", *paths, cwd=ROOT))
+
+
+def find_base(candidate, repo):
+    """The nearest first-parent ancestor of `candidate` (itself included) with a successful pipeline run, else None."""
+    for sha in run("git", "rev-list", "--first-parent", "-n", "30", candidate, cwd=ROOT).split():
+        p = subprocess.run(["gh", "api", "repos/%s/actions/workflows/pipeline.yml/runs?head_sha=%s&status=success" % (repo, sha),
+                            "--jq", ".total_count"], capture_output=True, text=True)
+        if p.returncode == 0 and int(p.stdout.strip() or 0) > 0:
+            return sha
+    return None
+
+
+def plan(a):
+    """Planner, then every stack preprocessor, always all of them."""
+    head = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
+    base = None
+    if a.mode != "full":
+        base = a.base if a.base_is_final else (find_base(a.base, a.repo) if a.base else None)
+    reason = "manual full run" if a.mode == "full" else None if base else "no ancestor with a successful root"
+    if base and tree_digest(base, CI_PATHS) != tree_digest(head, CI_PATHS):
+        reason = "the CI itself changed"
+    full = reason is not None
+    changed_env = bool(base) and any(tree_digest(base, p) != tree_digest(head, p) for p in (DATA_PATHS, MANIFESTS))
+
+    head_graph = planner.graph(ROOT)
+    stacks.check_ops(head_graph)
+    base_graph = None
+    if not full and not changed_env:
+        with tempfile.TemporaryDirectory() as d:
+            tree = os.path.join(d, "base")
+            run("git", "worktree", "add", "-q", "--detach", tree, base, cwd=ROOT)
+            try:
+                base_graph = planner.graph(tree)
+            finally:
+                run("git", "worktree", "remove", "--force", tree, cwd=ROOT)
+    everything = full or changed_env
+    hit = planner.affected(head_graph, base_graph, everything)
+    changed_files = set() if everything else set(run("git", "diff", "--name-only", base, head, cwd=ROOT).split())
+    fuzzing = full or a.fuzz
+
+    os.makedirs(a.out, exist_ok=True)
+    meta = {"commit": head, "base": base or "", "mode": "full" if full else a.mode, "reason": reason or "",
+            "preprocessor_digest": tree_digest(head, ("ci",))}
+    builders = {
+        "unit-go": lambda: stacks.unit("go", head_graph, hit),
+        "unit-rust": lambda: stacks.unit("rust", head_graph, hit),
+        "mutation-go": lambda: stacks.mutation("go", stacks.catalogue("go", ROOT), head_graph, hit, changed_files),
+        "mutation-rust": lambda: stacks.mutation("rust", stacks.catalogue("rust", ROOT), head_graph, hit, changed_files),
+        "differential": lambda: stacks.differential(hit, everything),
+        "fuzz-go": lambda: stacks.fuzz("go", fuzzing),
+        "fuzz-rust": lambda: stacks.fuzz("rust", fuzzing),
+    }
+    matrix = []
+    print("### Plan: %s (%s), %d of %d objects affected, base %s" % (meta["mode"], meta["reason"] or "diff", len(hit), len(head_graph), base or "-"))
+    print("\n| stack | items | weight | runners | take |\n|---|---|---|---|---|")
+    for name in stacks.STACKS:
+        h = stacks.close(name, builders[name](), meta, a.out)
+        print("| %s | %d | %s | %d | %s |" % (name, h["item_count"], h["total_weight"], h["runners"], h["take_mode"]))
+        matrix += [{"stack": name, "kind": name.split("-")[0], "runner": r} for r in range(h["runners"])]
+    with open(os.path.join(a.out, "hit.json"), "w", encoding="utf-8") as f:
+        json.dump(hit, f)
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write("matrix=%s\n" % json.dumps(matrix))
+
+
+class Claims:
+    """Create-only refs on the git remote: of the runners that push one ref, exactly one succeeds."""
+
+    def __init__(self, remote, namespace, token):
+        self.remote, self.namespace = remote, namespace
+        self.auth = []
+        if token:
+            basic = base64.b64encode(("x-access-token:" + token).encode()).decode()
+            self.auth = ["-c", "http.https://github.com/.extraheader=AUTHORIZATION: basic " + basic]
+
+    def take(self, key):
+        """True if this runner got `key`. The pushed blob is unique, so a second push of the ref cannot look successful."""
+        ref = "refs/%s/%s" % (self.namespace, key)
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], input=uuid.uuid4().hex, capture_output=True, text=True,
+                              check=True, cwd=ROOT).stdout.strip()
+        p = subprocess.run(["git", *self.auth, "push", "-q", "--force-with-lease=%s:" % ref, self.remote, "%s:%s" % (blob, ref)],
+                           capture_output=True, text=True, cwd=ROOT)
+        if p.returncode == 0:
+            return True
+        if run("git", *self.auth, "ls-remote", self.remote, ref, cwd=ROOT).strip():
+            return False
+        raise RuntimeError("claim push failed: " + p.stderr[-500:])
+
+
+def check(cmd, cwd=ROOT, env=None, want=None):
+    """(ok, detail) of a test command; `want` must appear in the output, so that running nothing is not a pass."""
+    p = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, **(env or {})), capture_output=True, text=True)
+    out = p.stdout + p.stderr
+    ok = p.returncode == 0 and (want is None or want in out)
+    return ok, "" if ok else out[-2000:]
+
+
+def inputs(op, batch, count):
+    """The generated inputs of a differential batch: a function of (op, batch, count) only."""
+    r = random.Random("%s/%d" % (op, batch))
+
+    def value(depth):
+        k = r.randrange(6 if depth < 3 else 4)
+        if k == 0:
+            return None
+        if k == 1:
+            return r.random() < 0.5
+        if k == 2:
+            return r.choice([0, -1, 2**53, -2**63, 2**63 - 1, r.randrange(-10**6, 10**6)])
+        if k == 3:
+            return "".join(r.choice('ab"\\<>&\b\t\n\f\r\x00\x1f \x7f/é\u2028\u2029\ue000\U0001f600') for _ in range(r.randrange(8)))
+        if k == 4:
+            return [value(depth + 1) for _ in range(r.randrange(4))]
+        return {str(value(3)): value(depth + 1) for _ in range(r.randrange(4))}
+
+    if op == "canonical":
+        return [json.dumps(value(0)) for _ in range(count)]
+    return ["".join(r.choice("-+0123456789" * 3 + ".e_ x") for _ in range(r.randrange(20))) for _ in range(count)]
+
+
+class Executor:
+    """The runner side of one stack kind: prepare once, then run items."""
+
+    def __init__(self, stack, tmp):
+        self.stack, self.tmp = stack, tmp
+        self.cpu = os.cpu_count() or 2
+        self.slots = self.cpu if stack in ("unit-go", "differential") else 1
+        self.session = None
+        self.lock = threading.Lock()
+        rust = os.path.join(ROOT, "rust")
+        if stack == "unit-rust":
+            ok, detail = check(["cargo", "test", "--locked", "--no-run"], cwd=rust)
+            if not ok:
+                raise RuntimeError(detail)
+        if stack == "differential":
+            self.go_dump = os.path.join(tmp, "diffdump")
+            run("go", "build", "-o", self.go_dump, "./ci/diffdump", cwd=ROOT)
+            run("cargo", "build", "--locked", "--release", "--example", "diffdump", cwd=rust)
+            target = os.environ.get("CARGO_TARGET_DIR", os.path.join(rust, "target"))
+            self.rust_dump = os.path.join(target, "release", "examples", "diffdump")
+        if stack.startswith("mutation-"):
+            if stack == "mutation-go":
+                cmd = [os.environ["OBJMUTEXEC"], "serve", "--root", ".", "--jobs", str(self.cpu), "--tests", "covering", "--include", "go/*.go"]
+                cwd = ROOT
+            else:
+                cmd = [sys.executable, os.path.join(os.environ["RELAY"], "scripts", "objmutexec_rust.py"), "serve", "--root", "."]
+                cwd = rust
+            self.session = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                            env=dict(os.environ, CIC_FORMS_ROOT=ROOT))
+            self._answer()                      # prepared
+            self._send({"compute": True})
+            self._answer()                      # ready
+
+    def _send(self, obj):
+        self.session.stdin.write(json.dumps(obj) + "\n")
+        self.session.stdin.flush()
+
+    def _answer(self):
+        line = self.session.stdout.readline()
+        if not line:
+            raise RuntimeError("the mutation executor ended without an answer")
+        return json.loads(line)
+
+    def __call__(self, item):
+        """(ok, detail) of one item."""
+        rust = os.path.join(ROOT, "rust")
+        if self.stack == "unit-go":
+            return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], "./go"], want="--- PASS: %s" % item["test"])
+        if self.stack == "unit-rust":
+            return check(["cargo", "test", "--locked", "--test", item["target"], "--", "--exact", item["test"]], cwd=rust, want="1 passed")
+        if self.stack == "differential":
+            text = "".join(x + "\n" for x in inputs(item["op"], item["batch"], item["count"]))
+            out = [subprocess.run([binary, item["op"]], input=text, capture_output=True, text=True, check=True).stdout.split("\n")[:-1]
+                   for binary in (self.go_dump, self.rust_dump)]
+            if len(out[0]) != item["count"] or len(out[1]) != item["count"]:
+                return False, "answers: go %d, rust %d, inputs %d" % (len(out[0]), len(out[1]), item["count"])
+            for line, g, r in zip(text.split("\n"), *out):
+                if g != r:
+                    return False, "input %r: go %r, rust %r" % (line, g, r)
+            return True, ""
+        if self.stack == "fuzz-go":
+            name = {"canonical": "FuzzCanonical", "numeric": "FuzzNumericToken"}[item["target"]]
+            return check(["go", "test", "-run", "^$", "-fuzz", "^%s$" % name, "-fuzztime", "%ds" % item["seconds"], "./go"])
+        if self.stack == "fuzz-rust":
+            return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", item["target"], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
+        with self.lock:
+            self._send({"task": item["id"], "mutants": item["mutants"]})
+            answer = self._answer()
+        if answer.get("error"):
+            return False, answer["error"]
+        got = {v["id"]: v["status"] for v in answer["mutants"]}
+        bad = {i[:12]: got.get(i, "MISSING") for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
+        return not bad, "" if not bad else "not killed: %s" % bad
+
+
+def runner(a):
+    """Claim ahead of the work: the local queue is refilled while earlier items still run."""
+    with open(os.path.join(a.stacks, a.stack + ".json"), encoding="utf-8") as f:
+        doc = json.load(f)
+    header, chunks = doc["header"], doc["chunks"]
+    if stacks.digest(chunks) != header["items_digest"]:
+        raise SystemExit("the stack does not match its header")
+    claims = Claims(a.remote, a.namespace, os.environ.pop("QUEUE_TOKEN", None))
+    tmp = tempfile.mkdtemp()
+    execute = Executor(a.stack, tmp)
+
+    def taken():
+        for n, part in enumerate(chunks):
+            if header["take_mode"] == "fixed":
+                if n % header["runners"] == a.runner:
+                    yield part
+            elif claims.take("%s/%d" % (a.stack, n)):
+                yield part
+
+    def one(item):
+        start = time.time()
+        try:
+            ok, detail = execute(item)
+        except Exception as exc:   # a broken item is a failed item, never a missing one
+            ok, detail = False, repr(exc)
+        print("%s %s %.1fs %s" % ("ok  " if ok else "FAIL", item["id"], time.time() - start, detail), flush=True)
+        return {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner}
+
+    source, running, results, more = taken(), set(), [], True
+    with cf.ThreadPoolExecutor(execute.slots) as pool:
+        while more or running:
+            while more and len(running) < 2 * execute.slots:
+                part = next(source, None)
+                if part is None:
+                    more = False
+                else:
+                    running |= {pool.submit(one, i) for i in part}
+            if running:
+                done, running = cf.wait(running, return_when=cf.FIRST_COMPLETED)
+                results += [d.result() for d in done]
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "%s-%d.json" % (a.stack, a.runner)), "w", encoding="utf-8") as f:
+        json.dump({"stack": a.stack, "results": results}, f, indent=1)
+
+
+def verdict(doc, results):
+    """(ok, why): every item of a closed stack succeeded exactly once. An empty stack is true."""
+    header = doc["header"]
+    if stacks.digest(doc["chunks"]) != header["items_digest"]:
+        return False, "the stack does not match its header"
+    want = sorted(i["id"] for part in doc["chunks"] for i in part)
+    if len(want) != header["item_count"]:
+        return False, "item_count differs from the items"
+    if sorted(r["id"] for r in results) != want:
+        return False, "results %d, items %d: not every item exactly once" % (len(results), len(want))
+    failed = [r["id"] for r in results if not r["ok"]]
+    return not failed, "failed: %s" % failed[:5] if failed else ""
+
+
+def definition(commit, name):
+    """The static data of a node: what is tested with. Nothing of what was selected or how it ran."""
+    lang = name.split("-")[-1]
+    tests = {"go": ("go/*_test.go",), "rust": ("rust/tests",)}.get(lang, ("go/*_test.go", "rust/tests"))
+    files = run("git", "ls-files", "--", *tests, *DATA_PATHS, *CI_PATHS, "rust/examples", "rust/fuzz", cwd=ROOT).split()
+    return tree_digest(commit, files)
+
+
+def root(a):
+    """Evaluator of every stack, then the CI root (Relay pkg/cidag): recomputable from the bundle without running anything."""
+    commit = run("git", "rev-parse", "HEAD", cwd=ROOT).strip()
+    environment = tree_digest(commit, MANIFESTS)
+    by_stack = {}
+    for name in sorted(os.listdir(a.results)) if os.path.isdir(a.results) else []:
+        with open(os.path.join(a.results, name), encoding="utf-8") as f:
+            doc = json.load(f)
+        by_stack.setdefault(doc["stack"], []).extend(doc["results"])
+    template = [{"id": "run", "needs": [], "definition_digest": tree_digest(commit, CI_PATHS)}]
+    evidence = {"run": {"inputs": {"commit": commit}, "result": {"status": "success", "digest": stacks.digest(commit)}}}
+    good = True
+    print("### Evaluator\n\n| node | items | result | why |\n|---|---|---|---|")
+    for name in stacks.STACKS:
+        with open(os.path.join(a.stacks, name + ".json"), encoding="utf-8") as f:   # no header, no verdict: this fails
+            doc = json.load(f)
+        if doc["header"]["commit"] != commit:
+            raise SystemExit(name + ": the stack was made for another commit")
+        ok, why = verdict(doc, by_stack.get(name, []))
+        good &= ok
+        template.append({"id": name, "needs": [], "definition_digest": definition(commit, name)})
+        evidence[name] = {"inputs": {"environment": environment},
+                          "result": {"status": "success" if ok else "failure", "digest": stacks.digest(ok)}}
+        print("| %s | %d | %s | %s |" % (name, doc["header"]["item_count"], str(ok).lower(), why))
+    request = json.dumps({"template": {"workflow": "pipeline", "steps": template}, "evidence": evidence})
+    cidag = os.environ["CIDAG"]
+    bundle = subprocess.run([cidag, "build"], input=request, capture_output=True, text=True, check=True).stdout
+    os.makedirs(a.out, exist_ok=True)
+    path = os.path.join(a.out, "bundle.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(bundle)
+    run(cidag, "verify", path)
+    print("\n**CI root:** `%s` (all true: %s)" % (json.loads(bundle)["ci_root"], str(good).lower()))
+    if not good:
+        raise SystemExit(1)
+
+
+def main():
+    """CLI: plan, run, root."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("--mode", choices=("full", "commit", "pr", "nightly"), required=True)
+    p.add_argument("--base", default="", help="the base candidate of the mode")
+    p.add_argument("--base-is-final", action="store_true", help="local runs: use --base without looking up its run")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    p.add_argument("--fuzz", action="store_true", help="fuzz although the run is not full (pull request into main)")
+    p.add_argument("--out", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--stacks", required=True)
+    r.add_argument("--stack", choices=stacks.STACKS, required=True)
+    r.add_argument("--runner", type=int, required=True)
+    r.add_argument("--remote", default="origin")
+    r.add_argument("--namespace", required=True)
+    r.add_argument("--out", required=True)
+    e = sub.add_parser("root")
+    e.add_argument("--stacks", required=True)
+    e.add_argument("--results", required=True)
+    e.add_argument("--out", required=True)
+    a = ap.parse_args()
+    {"plan": plan, "run": runner, "root": root}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,72 @@
+"""Source DAG and Planner: which objects does a change reach?
+
+Both language preprocessors (typeddeps, scipdeps: cic-primitive-forms) emit one object graph; every object gets the Merkle key of its
+dependency closure (forms merkle.py). The Planner compares the keys of the head with the keys of the base. It knows nothing about tests
+beyond "an object that is a test": what to do with the objects is the business of the stack preprocessors (stacks.py).
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+
+def run(*cmd, cwd=None):
+    """Run a command and return its stdout; a failure raises with the end of stderr."""
+    p = subprocess.run(list(cmd), cwd=cwd, capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError("%s failed: %s" % (cmd[0], p.stderr[-2000:]))
+    return p.stdout
+
+
+def graph(tree):
+    """{object id: {lang, file, line, end_line, test, entry, deps, key}} of the checkout `tree`."""
+    sys.path.insert(0, os.path.join(os.environ["FORMS"], "tools", "proof-plan"))
+    import merkle
+
+    go = json.loads(run(os.environ["TYPEDDEPS"], tree, "./go/..."))
+    crate = os.path.join(tree, "rust")
+    with tempfile.TemporaryDirectory() as d:
+        index = os.path.join(d, "index.scip")
+        run(os.environ.get("RUST_ANALYZER", "rust-analyzer"), "scip", ".", "--output", index, cwd=crate)
+        rust = json.loads(run(os.environ["SCIPDEPS"], index, crate))
+    out = {}
+    for lang, prefix, g in (("go", "", go), ("rust", "rust/", rust)):
+        keys = merkle.keys(g)[0]
+        for n in g["nodes"]:
+            file = prefix + (n.get("file") or "")
+            if lang == "rust" and not file.startswith(("rust/src/", "rust/tests/")):
+                continue
+            out[lang + ":" + n["id"]] = {
+                "lang": lang, "file": file, "line": n.get("line"), "end_line": n.get("end_line", n.get("line")),
+                "test": bool(n.get("test")), "entry": bool(n.get("entry")), "key": keys[n["id"]],
+                "deps": [lang + ":" + str(x) for x in n.get("deps", [])],
+            }
+    if not any(o["lang"] == "go" for o in out.values()) or not any(o["lang"] == "rust" for o in out.values()):
+        raise RuntimeError("a language has no object: the graph is not usable")
+    return out
+
+
+def reach(objects, start):
+    """Every object reachable from `start` along the dependencies."""
+    todo, seen = list(start), set()
+    while todo:
+        i = todo.pop()
+        if i in objects and i not in seen:
+            seen.add(i)
+            todo.extend(objects[i]["deps"])
+    return seen
+
+
+def affected(head, base, everything=False):
+    """The sorted ids of the head objects a change reaches.
+
+    An object is affected when its closure key differs from the base (or it is new), or when a test that reaches it changed or
+    disappeared: a weakened test must measure again what it used to check. Without a base every object is affected.
+    """
+    if everything or base is None:
+        return sorted(head)
+    changed = {i for i, o in head.items() if i not in base or base[i]["key"] != o["key"]}
+    changed_tests = [i for i in changed if head[i]["test"]]
+    gone_tests = [i for i, o in base.items() if o["test"] and i not in head]
+    return sorted(changed | {i for i in reach(head, changed_tests) | reach(base, gone_tests) if i in head})

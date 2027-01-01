@@ -1,0 +1,68 @@
+"""The decisions of the Planner, the stacks and the evaluator, without any toolchain."""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pipeline  # noqa: E402
+import planner  # noqa: E402
+import stacks  # noqa: E402
+
+
+def obj(key, deps=(), test=False):
+    return {"key": key, "deps": list(deps), "test": test}
+
+
+class Planner(unittest.TestCase):
+    base = {"a": obj("1"), "b": obj("2"), "t": obj("3", ["a"], True), "u": obj("4", ["b"], True)}
+
+    def test_no_base_takes_everything(self):
+        self.assertEqual(planner.affected(self.base, None), ["a", "b", "t", "u"])
+
+    def test_no_change_takes_nothing(self):
+        self.assertEqual(planner.affected(self.base, self.base), [])
+
+    def test_a_changed_test_takes_what_it_reaches(self):
+        head = dict(self.base, t=obj("3x", ["a"], True))
+        self.assertEqual(planner.affected(head, self.base), ["a", "t"])
+
+    def test_a_removed_test_takes_what_it_used_to_reach(self):
+        head = {k: v for k, v in self.base.items() if k != "u"}
+        self.assertEqual(planner.affected(head, self.base), ["b"])
+
+
+class Stacks(unittest.TestCase):
+    def items(self, *weights):
+        return [{"id": str(n), "weight": w} for n, w in enumerate(weights)]
+
+    def test_take_modes_keep_every_item_once_heaviest_first(self):
+        for items, mode in ((self.items(5, 1), "single"), (self.items(*[1] * 9), "fixed"), (self.items(40, 9, 8, 7, 1, 1, 1, 1, 1), "batch")):
+            got, chunks = stacks.chunk(items, 2)
+            self.assertEqual(got, mode)
+            self.assertEqual(sorted(i["id"] for c in chunks for i in c), sorted(i["id"] for i in items))
+        self.assertEqual(stacks.chunk(self.items(1, 9), 2)[1][0][0]["weight"], 9)
+
+    def test_an_empty_stack_has_a_header_and_is_true(self):
+        with tempfile.TemporaryDirectory() as d:
+            header = stacks.close("fuzz-go", [], {"commit": "c"}, d)
+            self.assertEqual((header["item_count"], header["runners"]), (0, 0))
+            self.assertRaises(FileExistsError, stacks.close, "fuzz-go", [], {"commit": "c"}, d)
+        self.assertEqual(pipeline.verdict({"header": header, "chunks": []}, []), (True, ""))
+
+    def test_the_evaluator_wants_every_item_exactly_once_and_successful(self):
+        chunks = [[{"id": "a"}], [{"id": "b"}]]
+        doc = {"header": {"item_count": 2, "items_digest": stacks.digest(chunks)}, "chunks": chunks}
+        ok = lambda i, good=True: {"id": i, "ok": good}
+        self.assertTrue(pipeline.verdict(doc, [ok("a"), ok("b")])[0])
+        for bad in ([ok("a")], [ok("a"), ok("a")], [ok("a"), ok("b"), ok("b")], [ok("a"), ok("b", False)]):
+            self.assertFalse(pipeline.verdict(doc, bad)[0], bad)
+        self.assertFalse(pipeline.verdict(dict(doc, chunks=chunks[:1]), [ok("a")])[0])
+
+    def test_generated_inputs_are_a_function_of_their_identity(self):
+        self.assertEqual(pipeline.inputs("canonical", 1, 50), pipeline.inputs("canonical", 1, 50))
+        self.assertNotEqual(pipeline.inputs("numeric", 1, 50), pipeline.inputs("numeric", 2, 50))
+
+
+if __name__ == "__main__":
+    unittest.main()

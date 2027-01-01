@@ -1,0 +1,27 @@
+[package]
+name = "forms-mini-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+forms-mini = { path = ".." }
+
+[[bin]]
+name = "canonical"
+path = "fuzz_targets/canonical.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "numeric"
+path = "fuzz_targets/numeric.rs"
+test = false
+doc = false
+
+[workspace]

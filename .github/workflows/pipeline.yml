@@ -1,0 +1,197 @@
+name: pipeline
+# source DAG -> Planner -> one stack per test kind -> runners -> evaluator -> CI root (ci/README.md)
+#   full     started by hand: no base
+#   commit   push to a feature branch: base is the previous commit
+#   pr       pull request into main: base is the head of main; fuzzes
+#   nightly  main: base is the last successful nightly
+# Any mode runs full when no ancestor of the base has a successful root, or the CI itself (.github, ci) changed.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feature/**"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: "0 1 * * *"
+permissions:
+  contents: read
+env:
+  GO_VERSION: "1.26.12"
+  GO_MUTANTS: github.com/P4suta/go-mutants/cmd/go-mutants@v0.0.0-20261021125843-e9c9682eed15
+  RUST_TOOLCHAIN: "1.99.1"
+  FUZZ_NIGHTLY: nightly-2026-10-17
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  NAMESPACE: pq/${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  plan:
+    name: plan (planner and stack preprocessors)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/components
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Rust toolchain with rust-analyzer
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rust-analyzer
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Graph extractors (cic-primitive-forms) and go-mutants
+        run: |
+          for x in typeddeps scipdeps; do (cd "$FORMS/tools/proof-plan/extractor/$x" && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/bin/$x" .); done
+          GOBIN="$RUNNER_TEMP/bin" go install "$GO_MUTANTS"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "TYPEDDEPS=$RUNNER_TEMP/bin/typeddeps" >> "$GITHUB_ENV"
+          echo "SCIPDEPS=$RUNNER_TEMP/bin/scipdeps" >> "$GITHUB_ENV"
+          echo "RUST_ANALYZER=$(rustup which --toolchain "$RUST_TOOLCHAIN" rust-analyzer)" >> "$GITHUB_ENV"
+      - name: Decision rules, self-test
+        run: python3 ci/test_pipeline.py
+      - name: Planner, then the preprocessor of every stack
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          args=()
+          case $EVENT in
+          workflow_dispatch) args=(--mode full) ;;
+          push)
+            base=$BEFORE
+            git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git rev-parse HEAD^)
+            args=(--mode commit --base "$base") ;;
+          pull_request) args=(--mode pr --base "$PR_BASE" --fuzz) ;;
+          schedule)
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pipeline.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+            args=(--mode nightly --base "$last") ;;
+          esac
+          rustup run "$RUST_TOOLCHAIN" python3 ci/pipeline.py plan "${args[@]}" --out "$RUNNER_TEMP/stacks" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: stacks
+          path: ${{ runner.temp }}/stacks/
+          if-no-files-found: error
+
+  run:
+    name: ${{ matrix.stack }} / ${{ matrix.runner }}
+    needs: plan
+    if: ${{ needs.plan.outputs.matrix != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # the claims are refs; only the claim push gets the token
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: stacks
+          path: ${{ runner.temp }}/stacks
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Components
+        if: ${{ startsWith(matrix.stack, 'mutation-') }}
+        uses: ./.github/actions/components
+      - name: Tool, objmutexec
+        if: ${{ matrix.stack == 'mutation-go' }}
+        run: |
+          (cd "$RELAY/tools/objmutexec" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/objmutexec" .)
+          echo "OBJMUTEXEC=$RUNNER_TEMP/objmutexec" >> "$GITHUB_ENV"
+      - if: ${{ matrix.stack == 'mutation-rust' }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Fuzz toolchain
+        if: ${{ matrix.stack == 'fuzz-rust' }}
+        run: rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal
+      - if: ${{ matrix.stack == 'fuzz-rust' }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Take from the stack until it is empty
+        env:
+          QUEUE_TOKEN: ${{ github.token }}
+        run: >
+          python3 ci/pipeline.py run --stacks "$RUNNER_TEMP/stacks" --stack ${{ matrix.stack }} --runner ${{ matrix.runner }}
+          --namespace "$NAMESPACE" --out "$RUNNER_TEMP/results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: results-${{ matrix.stack }}-${{ matrix.runner }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  root:
+    name: evaluator and CI root
+    needs: [plan, run]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # deletes the claim refs of the run
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/components
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Tool, cidag (CIC_Relay)
+        run: |
+          (cd "$RELAY" && GOFLAGS=-mod=readonly go build -o "$RUNNER_TEMP/cidag" ./tools/cidag)
+          echo "CIDAG=$RUNNER_TEMP/cidag" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: stacks
+          path: ${{ runner.temp }}/stacks
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: results-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+      - name: Evaluator of every stack, CI root
+        run: python3 ci/pipeline.py root --stacks "$RUNNER_TEMP/stacks" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/root" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ always() }}
+        with:
+          name: ci-root
+          path: ${{ runner.temp }}/root/
+          if-no-files-found: warn
+      - name: Delete the claim refs of this run
+        if: ${{ always() }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "$auth" ls-remote origin "refs/$NAMESPACE/*" | awk '{print ":"$2}' | xargs -r git -c "$auth" push -q origin

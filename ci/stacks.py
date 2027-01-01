@@ -8,23 +8,20 @@ import os
 import subprocess
 import sys
 
+import project
 import quality
 from faults import CASES
 from planner import reach, run
 
 SCHEMA = "forms-mini/stack/1"
-MAX_RUNNERS = 4
+MAX_RUNNERS = project.CONF["max_runners"]
 TARGET_SECONDS = 60
 GO_SECONDS_PER_MUTANT, RUST_SECONDS_PER_MUTANT = 0.3, 1.5   # estimates; no measured history yet
 FUZZ_SECONDS = 30
 NIGHTLY_FUZZ_SECONDS = 600
 NIGHTLY_FUZZ_SHARDS = 2   # of one target, each its share of the time, so that more runners shorten the night
 DIFF_BATCHES, DIFF_BATCH_SIZE = 8, 500
-DIFF_OPS = {   # every library object the two dumpers call for an operation
-    "canonical": ("go:formsmini/go.CanonicalBytes", "go:formsmini/go.CanonicalDigest",
-                  "rust:canonical/canonical_bytes().", "rust:canonical/canonical_digest()."),
-    "numeric": ("go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token()."),
-}
+DIFF_OPS = {op: tuple(v["objects"]) for op, v in (project.CONF["differential"] or {}).get("ops", {}).items()}
 KINDS = ("unit", "mutation", "differential", "fuzz", "faults") + quality.STACKS
 STACKS = ("unit-go", "unit-rust", "mutation-go", "mutation-rust", "differential", "fuzz-go", "fuzz-rust", "faults") + quality.STACKS
 
@@ -127,9 +124,9 @@ def unit(lang, objects, hit):
 def catalogue(lang, tree):
     """[(mutant id, file, line)] of every mutant of a language, with the ids its executor knows."""
     if lang == "go":
-        doc = json.loads(run("go-mutants", "list", "--json", "--profile", "all", "--include", "go/*.go", cwd=tree))
+        doc = json.loads(run("go-mutants", "list", "--json", "--profile", "all", "--include", project.GO_INCLUDE, cwd=project.go_dir(tree)))
         rows = doc if isinstance(doc, list) else doc["mutants"]
-        return [(m["id"], m["path"], m["line"]) for m in rows]
+        return [(m["id"], project.GO_PREFIX + m["path"], m["line"]) for m in rows]
     sys.path.insert(0, os.path.join(os.environ["RELAY"], "scripts"))
     import object_queue_rust as oqr
 
@@ -168,11 +165,18 @@ def differential(hit, everything):
 
 
 def fuzz(lang, hit, everything, seconds=FUZZ_SECONDS, shards=1):
-    """The fuzz targets of a language whose entry object is affected; all of them when everything is."""
+    """The fuzz targets of a language whose entry object is affected; all of them when everything is. A target whose entry objects are
+    not configured runs whenever anything of its language is affected.
+    """
     hit = set(hit)
+    any_of_lang = any(h.startswith(lang + ":") for h in hit)
+
+    def reached(target):
+        sides = [s for s in DIFF_OPS.get(target, ()) if s.startswith(lang + ":")]
+        return bool(hit & set(sides)) if sides else any_of_lang
+
     return [{"id": lang + ":" + t + ("/%d" % n if shards > 1 else ""), "weight": seconds // shards, "target": t, "seconds": seconds // shards}
-            for t, sides in sorted(DIFF_OPS.items()) for n in range(shards)
-            if everything or hit & {s for s in sides if s.startswith(lang + ":")}]
+            for t in sorted(project.CONF["fuzz"][lang]) if everything or reached(t) for n in range(shards)]
 
 
 def faults(full):

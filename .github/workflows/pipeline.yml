@@ -46,6 +46,7 @@ jobs:
       seeded: ${{ steps.plan.outputs.seeded }}
       supply: ${{ steps.plan.outputs.supply }}
       mutesting: ${{ steps.plan.outputs.mutesting }}
+      checks: ${{ steps.plan.outputs.checks }}
       faults: ${{ steps.plan.outputs.faults }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -53,6 +54,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/components
+      - uses: ./.github/actions/project
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -192,6 +194,16 @@ jobs:
       nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
       matrix: ${{ needs.plan.outputs.mutesting }}
 
+  checks:
+    needs: plan
+    if: ${{ needs.plan.outputs.checks != '[]' }}
+    permissions:
+      contents: write   # the claims are refs
+    uses: ./.github/workflows/stack.yml
+    with:
+      nightly: ${{ github.event_name == 'schedule' || inputs.mode == 'nightly' }}
+      matrix: ${{ needs.plan.outputs.checks }}
+
   faults:
     needs: plan
     if: ${{ needs.plan.outputs.faults != '[]' }}
@@ -204,7 +216,7 @@ jobs:
 
   root:
     name: evaluator and CI root
-    needs: [plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply, mutesting]
+    needs: [plan, unit, mutation, differential, fuzz, faults, lint, coverage, seeded, supply, mutesting, checks]
     if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -219,6 +231,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/components
+      - uses: ./.github/actions/project
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -284,3 +297,18 @@ jobs:
           set -euo pipefail
           auth="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c "$auth" ls-remote origin "refs/$NAMESPACE/*" | awk '{print ":"$2}' | xargs -r git -c "$auth" push -q origin
+
+  report:
+    name: report a failed nightly
+    needs: [root]
+    if: ${{ always() && github.event_name == 'schedule' && needs.root.result != 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue that names the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh issue create -R "$GITHUB_REPOSITORY" --title "nightly failed on ${GITHUB_SHA:0:7}"
+          --body "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (commit $GITHUB_SHA)"

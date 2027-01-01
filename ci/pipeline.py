@@ -20,16 +20,17 @@ sys.dont_write_bytecode = True
 import completeness  # noqa: E402
 import faults  # noqa: E402
 import planner  # noqa: E402
+import project  # noqa: E402
 import quality  # noqa: E402
 import stacks  # noqa: E402
 from planner import run  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the CI that decides
 ROOT = os.path.abspath(os.environ.get("SUBJECT") or HERE)            # the tree under test; a pull request gate keeps them apart
-DUMPERS = ("ci/diffdump/main.go", "rust/examples/diffdump.rs")        # harness of the CI, not of the tree under test
+DUMPERS = (project.CONF["differential"] or {}).get("dumpers", [])      # harness of the CI, not of the tree under test
 CI_PATHS = (".github", "ci")
-DATA_PATHS = ("testdata",)
-MANIFESTS = ("go.mod", "rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml")
+DATA_PATHS = tuple(project.CONF["data_paths"])
+MANIFESTS = tuple(project.CONF["manifests"])
 FUZZ_NIGHTLY = "nightly-2026-10-17"
 
 
@@ -130,6 +131,7 @@ def plan(a):
         "seeded": lambda: quality.seeded(quality.defects(), changed_files, everything or nightly),
         "supply": lambda: quality.supply(changed_files, everything or nightly),
         "mutesting": lambda: quality.mutesting(a.mode),
+        "checks": lambda: quality.checks(changed_files, everything or nightly),
     }
     known = read_weights(a.weights)
     with open(os.path.join(a.out, "known-weights.json"), "w", encoding="utf-8") as f:
@@ -255,12 +257,12 @@ class Executor:
 
     def _go_session(self, items):
         """The Relay executor, given the teams of tests from the DAG instead of its own coverage measurement."""
-        cmd = [os.environ["OBJMUTEXEC"], "serve", "--root", ".", "--jobs", str(self.cpu), "--tests", "covering", "--include", "go/*.go"]
-        self.session = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        cmd = [os.environ["OBJMUTEXEC"], "serve", "--root", ".", "--jobs", str(self.cpu), "--tests", "covering", "--include", project.GO_INCLUDE]
+        self.session = subprocess.Popen(cmd, cwd=project.go_dir(ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         prepared = self._answer()
         package = {m["id"]: m["package"] for m in prepared["mutants"]}
         everything = sorted({t["test"] for item in items for t in item["tests"]} |
-                            set(run("go", "test", "-list", "^Test", "./go", cwd=ROOT).split("\n")[:-2]))
+                            set(run("go", "test", "-list", "^Test", project.GO_PACKAGE, cwd=project.go_dir(ROOT)).split("\n")[:-2]))
         tests, covering = [], {}
         for item in items:
             names = [t["test"] for t in item["tests"]] or everything
@@ -336,13 +338,16 @@ class Executor:
             return quality.run_supply(item, ROOT)
         if self.stack == "mutesting":
             return quality.run_mutesting(ROOT, self.tmp)
+        if self.stack == "checks":
+            return quality.run_check(item, ROOT)
         if self.stack == "coverage":
             return quality.run_coverage(item, ROOT, self.tmp)
         if self.stack == "seeded":
             return self.seeded(item)
         rust = os.path.join(ROOT, "rust")
         if self.stack == "unit-go":
-            return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], "./go"], want="--- PASS: %s" % item["test"])
+            return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], project.GO_PACKAGE], cwd=project.go_dir(ROOT),
+                         want="--- PASS: %s" % item["test"])
         if self.stack == "unit-rust":
             target = ["--test", item["target"]] if item["target"] else ["--lib"]
             return check(["cargo", "test", "--locked", *target, "--", "--exact", item["test"]], cwd=rust, want="1 passed")
@@ -357,10 +362,11 @@ class Executor:
                     return False, "input %r: go %r, rust %r" % (line, g, r)
             return True, ""
         if self.stack == "fuzz-go":
-            name = {"canonical": "FuzzCanonical", "numeric": "FuzzNumericToken"}[item["target"]]
-            return check(["go", "test", "-run", "^$", "-fuzz", "^%s$" % name, "-fuzztime", "%ds" % item["seconds"], "./go"])
+            name = project.CONF["fuzz"]["go"][item["target"]]
+            return check(["go", "test", "-run", "^$", "-fuzz", "^%s$" % name, "-fuzztime", "%ds" % item["seconds"], project.GO_PACKAGE],
+                         cwd=project.go_dir(ROOT))
         if self.stack == "fuzz-rust":
-            return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", item["target"], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
+            return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", project.CONF["fuzz"]["rust"][item["target"]], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
         with self.lock:
             answer = self._mutate_go(item) if self.stack == "mutation-go" else self._mutate_rust(item)
         if answer.get("error"):
@@ -370,7 +376,10 @@ class Executor:
                for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
         how = "%d mutants, %s selected tests, %d widened" % (
             len(item["mutants"]), len(item["tests"]) or "no", sum(bool(v.get("widened")) for v in answer["mutants"]))
-        return not bad, how if not bad else "%s, not killed: %s" % (how, bad)
+        counted = {"total": len(item["mutants"]), "bad": len(bad)}
+        said = how if not bad else "%s, not killed: %s" % (how, bad)
+        # with a threshold the survivors are judged over the whole stack, by the evaluator
+        return (True if project.CONF["mutation"] else not bad), said, counted
 
 
 def prepare(stack, tmp, items):
@@ -410,12 +419,15 @@ def runner(a):
 
     def one(item):
         start = time.time()
+        counted = None
         try:
-            ok, detail = execute(item)
+            ok, detail, *rest = execute(item)
+            counted = rest[0] if rest else None
         except Exception as exc:   # a broken item is a failed item, never a missing one
             ok, detail = False, repr(exc)
         print("%s %s %.1fs %s" % ("ok  " if ok else "FAIL", item["id"], time.time() - start, detail), flush=True)
-        return {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner, "detail": detail[-2000:]}
+        result = {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner, "detail": detail[-2000:]}
+        return dict(result, mutants=counted) if counted else result
 
     source, running, results, more = taken(), set(), [], True
     with cf.ThreadPoolExecutor(execute.slots) as pool:
@@ -446,7 +458,19 @@ def verdict(doc, results):
     if sorted(r["id"] for r in results) != want:
         return False, "results %d, items %d: not every item exactly once" % (len(results), len(want))
     failed = [r["id"] for r in results if not r["ok"]]
-    return not failed, "failed: %s" % failed[:5] if failed else ""
+    if failed:
+        return False, "failed: %s" % failed[:5]
+    if header.get("stack", "").startswith("mutation-") and project.CONF["mutation"]:
+        return score(results, project.CONF["mutation"])
+    return True, ""
+
+
+def score(results, rule):
+    """(ok, why) of the mutants of a stack: above `min_score` of them killed; all of them when there are fewer than `all_below`."""
+    total = sum(r["mutants"]["total"] for r in results)
+    bad = sum(r["mutants"]["bad"] for r in results)
+    ok = bad == 0 or (total >= rule["all_below"] and (total - bad) / total > rule["min_score"])
+    return ok, "%d of %d mutants killed" % (total - bad, total)
 
 
 def read_results(directory, runners):

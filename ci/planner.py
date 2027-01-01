@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+import project
+
 
 def run(*cmd, cwd=None):
     """Run a command and return its stdout; a failure raises with the end of stderr."""
@@ -54,7 +56,7 @@ def graph(tree):
     sys.path.insert(0, os.path.join(os.environ["FORMS"], "tools", "proof-plan"))
     import merkle
 
-    go = json.loads(run(os.environ["TYPEDDEPS"], tree, "./go/..."))
+    go = json.loads(run(os.environ["TYPEDDEPS"], project.go_dir(tree), project.GO_PATTERN))
     crate = os.path.join(tree, "rust")
     with tempfile.TemporaryDirectory() as d:
         index = os.path.join(d, "index.scip")
@@ -63,7 +65,7 @@ def graph(tree):
     normalise_ids(rust["nodes"])
     name_edges(rust["nodes"], crate)
     out = {}
-    for lang, prefix, g in (("go", "", go), ("rust", "rust/", rust)):
+    for lang, prefix, g in (("go", project.GO_PREFIX, go), ("rust", "rust/", rust)):
         keys = merkle.keys(g)[0]
         for n in g["nodes"]:
             file = prefix + (n.get("file") or "")
@@ -116,7 +118,7 @@ def outside(files, known=()):
     A fuzz target counts as outside: a diff run would not fuzz it.
     """
     def covered(f):
-        if f == "go/fuzz_test.go":
+        if f.startswith("go/") and f.endswith("fuzz_test.go"):
             return False
         if (f.startswith("go/") and f.endswith(".go")) or (f.startswith(("rust/src/", "rust/tests/")) and f.endswith(".rs")):
             return True

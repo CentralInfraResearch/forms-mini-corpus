@@ -151,6 +151,30 @@ class Queue(unittest.TestCase):
         self.assertEqual(pipeline.depth("batch", 4), 8)
 
 
+class Project(unittest.TestCase):
+    def test_mutants_are_judged_by_the_score_of_the_whole_stack(self):
+        rule = {"min_score": 0.9, "all_below": 10}
+        of = lambda total, bad: [{"mutants": {"total": total, "bad": bad}}]
+        self.assertTrue(pipeline.score(of(100, 9), rule)[0])
+        self.assertFalse(pipeline.score(of(100, 10), rule)[0])
+        self.assertFalse(pipeline.score(of(9, 1), rule)[0])
+        self.assertTrue(pipeline.score(of(9, 0), rule)[0])
+        self.assertTrue(pipeline.score([], rule)[0])
+        self.assertEqual(pipeline.score(of(100, 9) + of(100, 9), rule), (True, "182 of 200 mutants killed"))
+
+    def test_a_declared_command_runs_when_its_paths_change(self):
+        declared = quality.project.CONF["checks"]
+        quality.project.CONF["checks"] = [{"id": "a", "run": "true", "paths": ["corpus/"]}, {"id": "b", "run": "false"}]
+        try:
+            self.assertEqual([c["id"] for c in quality.checks({"go/x.go"}, False)], ["check:b"])
+            self.assertEqual(len(quality.checks({"corpus/y"}, False)), 2)
+            self.assertEqual(len(quality.checks(set(), True)), 2)
+            self.assertFalse(quality.run_check(quality.checks(set(), True)[1], ".")[0])
+            self.assertTrue(quality.run_check(quality.checks(set(), True)[0], ".")[0])
+        finally:
+            quality.project.CONF["checks"] = declared
+
+
 class Shards(unittest.TestCase):
     def test_shards_split_the_time_of_a_target(self):
         whole, split = stacks.fuzz("go", (), True, 600), stacks.fuzz("go", (), True, 600, 2)

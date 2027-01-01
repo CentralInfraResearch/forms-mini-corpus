@@ -1,0 +1,7 @@
+name: project
+description: What this project needs beside the tree before any of its code runs (upstream checkouts and their variables). Nothing here.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: "true"

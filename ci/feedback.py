@@ -14,6 +14,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import pipeline  # noqa: E402
+import project  # noqa: E402
 import stacks  # noqa: E402
 from planner import changed_lines  # noqa: E402
 
@@ -63,7 +64,7 @@ def coverage(base):
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "report")
         for lang, cmd, where, parse in (
-                ("go", ["go", "test", "-count=1", "-coverprofile=" + out, "./go"], ".", go_coverage),
+                ("go", ["go", "test", "-count=1", "-coverprofile=" + out, project.GO_PACKAGE], project.GO_MODULE, go_coverage),
                 ("rust", ["cargo", "llvm-cov", "--locked", "--lcov", "--output-path", out], "rust",
                  lambda t: lcov_coverage(t, os.path.realpath(ROOT)))):
             code, output = command(cmd, os.path.join(ROOT, where))

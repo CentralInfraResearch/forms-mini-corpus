@@ -13,6 +13,6 @@ runs:
           test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$3"
         }
         fetch relay CentralInfraCore/CIC_Relay 27c358058b0f8b7b1038049810ee2511b54fddab
-        fetch forms CentralInfraCore/cic-primitive-forms 4dff9aa41ee81a0b65aa0c6e4bca2ab4f2cd8ff4
+        fetch forms CentralInfraCore/cic-primitive-forms 4dff9aa41128aa535b482f611d7ff46cd712b278
         echo "RELAY=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
         echo "FORMS=$RUNNER_TEMP/forms" >> "$GITHUB_ENV"

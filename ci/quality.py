@@ -12,7 +12,7 @@ import sys
 from fractions import Fraction
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STACKS = ("lint", "coverage", "seeded", "supply")
+STACKS = ("lint", "coverage", "seeded", "supply", "mutesting")
 STATICCHECK_CHECKS = "all,-ST1000,-ST1003,-ST1016,-ST1020,-ST1021,-ST1022"   # the defaults, so that the tree cannot narrow them
 # name: (directory, command, whether any output is a finding)
 LINTS = {
@@ -57,6 +57,11 @@ def supply(changed_files, everything):
     if not everything and not set(MANIFEST_FILES) & set(changed_files):
         return []
     return [{"id": "supply:" + tool, "weight": 10, "tool": tool} for tool in ("govulncheck", "cargo-deny")]
+
+
+def mutesting(mode):
+    """The second mutation engine, on the nightly only: it mutates what the first one does not."""
+    return [{"id": "mutesting:go", "weight": 60, "lang": "go"}] if mode == "nightly" else []
 
 
 def command(cmd, cwd, env=None):
@@ -153,6 +158,46 @@ def branch_coverage(root, tmp):
             totals = json.load(f)["totals"]
         verdicts.append(judge("branch-" + lang, totals["covered"], totals["total"], baseline()))
     return all(ok for ok, _ in verdicts), "; ".join(why for _, why in verdicts)
+
+
+def changed(diff):
+    """(removed, added) line of a one-line mutant, stripped."""
+    rows = diff.split("\n")
+    return tuple(" ".join(r[1:].strip() for r in rows if r.startswith(sign) and not r.startswith(sign * 3)) for sign in "-+")
+
+
+def survivors(report, reviewed):
+    """(ok, detail) of a go-mutesting report: no mutant escapes, except the reviewed equivalent ones; no error and no empty run."""
+    stats = report["stats"]
+    if not stats["totalMutantsCount"] or stats["errorCount"]:
+        return False, "go-mutesting measured %d mutants with %d errors" % (stats["totalMutantsCount"], stats["errorCount"])
+    known = {(e["file"], e["original"], e["mutated"]) for e in reviewed}
+    left = []
+    for mutant in report["escaped"] or []:
+        key = (os.path.basename(mutant["mutator"]["originalFilePath"]), *changed(mutant["diff"]))
+        if key not in known:
+            left.append("%s: %s -> %s" % key)
+    if left:
+        return False, "%d mutants survived: %s" % (len(left), "; ".join(left))[:2000]
+    return True, ""
+
+
+def run_mutesting(root, tmp):
+    """go-mutesting rewrites the sources in place, so it runs in a copy."""
+    tree = os.path.join(tmp, "mutesting")
+    shutil.copytree(root, tree, ignore=shutil.ignore_patterns(".git", "target"))
+    code, out = command(["go", "test", "-count=1", "./go"], tree)
+    if code:
+        return False, "the tests do not pass without a mutant: " + out[-1500:]
+    where = os.path.join(tree, "go")
+    code, out = command(["go-mutesting", "."], where, {"GOTOOLCHAIN": GOBRANCH_TOOLCHAIN})
+    report = os.path.join(where, "report.json")
+    if code or not os.path.exists(report):
+        return False, "go-mutesting failed (%d): %s" % (code, out[-1500:])
+    with open(report, encoding="utf-8") as f:
+        data = json.load(f)
+    with open(os.path.join(HERE, "ci", "equivalent-mutants.json"), encoding="utf-8") as f:
+        return survivors(data, json.load(f))
 
 
 class Seeded:

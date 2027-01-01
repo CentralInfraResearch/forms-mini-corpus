@@ -100,3 +100,11 @@ missing makes the `completeness` node false. A tree with a `build.rs` or `.cargo
 A pull request or nightly run narrows only with extractors that pass the probes of cic-primitive-forms (`qualify.py`,
 `qualify_rust.py`); otherwise it runs full. Commit feedback and the local command skip the probes: they are advisory.
 
+
+
+## Nightly
+
+A nightly narrows the tests to the change since the last successful nightly, and runs the slow checks whole: every seeded defect and
+fault case, every fuzz target for ten minutes (two shards of five) with the corpus kept between nights, fresh advisory databases, and a second mutation
+engine (`go-mutesting`, stack `mutesting`) whose survivors fail the run unless listed in `ci/equivalent-mutants.json` with a reason.
+By hand: `gh workflow run pipeline.yml -f mode=nightly`.

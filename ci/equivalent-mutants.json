@@ -1,0 +1,8 @@
+[
+  {
+    "file": "canonical.go",
+    "original": "for shift := 12; shift >= 0; shift -= 4 {",
+    "mutated": "for shift := 12; shift >= -1; shift -= 4 {",
+    "why": "shift steps by 4 from 12: after 0 comes -4, which ends the loop under both conditions"
+  }
+]

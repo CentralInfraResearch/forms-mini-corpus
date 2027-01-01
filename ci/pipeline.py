@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -153,6 +154,9 @@ def plan(a):
             f.write("".join("%s=%s\n" % (kind, json.dumps(entries)) for kind, entries in matrix.items()))
 
 
+CLAIM_ATTEMPTS = 8
+
+
 class Claims:
     """Create-only refs on the git remote: of the runners that push one ref, exactly one succeeds."""
 
@@ -168,12 +172,15 @@ class Claims:
         ref = "refs/%s/%s" % (self.namespace, key)
         blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], input=uuid.uuid4().hex, capture_output=True, text=True,
                               check=True, cwd=ROOT).stdout.strip()
-        p = subprocess.run(["git", *self.auth, "push", "-q", "--force-with-lease=%s:" % ref, self.remote, "%s:%s" % (blob, ref)],
-                           capture_output=True, text=True, cwd=ROOT)
-        if p.returncode == 0:
-            return True
-        if run("git", *self.auth, "ls-remote", self.remote, ref, cwd=ROOT).strip():
-            return False
+        for attempt in range(CLAIM_ATTEMPTS):
+            p = subprocess.run(["git", *self.auth, "push", "-q", "--force-with-lease=%s:" % ref, self.remote, "%s:%s" % (blob, ref)],
+                               capture_output=True, text=True, cwd=ROOT)
+            if p.returncode == 0:
+                return True
+            seen = subprocess.run(["git", *self.auth, "ls-remote", self.remote, ref], capture_output=True, text=True, cwd=ROOT)
+            if seen.returncode == 0 and seen.stdout.strip():
+                return seen.stdout.split()[0] == blob   # ours when the answer of the push was lost
+            time.sleep(min(60, 2 ** attempt) * (0.5 + random.random()))   # the remote refused to serve: wait, runners apart
         raise RuntimeError("claim push failed: " + p.stderr[-500:])
 
 
@@ -258,7 +265,8 @@ class Executor:
     def _go_session(self, items):
         """The Relay executor, given the teams of tests from the DAG instead of its own coverage measurement."""
         cmd = [os.environ["OBJMUTEXEC"], "serve", "--root", ".", "--jobs", str(self.cpu), "--tests", "covering", "--include", project.GO_INCLUDE]
-        self.session = subprocess.Popen(cmd, cwd=project.go_dir(ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.mutated = project.mutation_root(ROOT)   # held for the life of the executor, which reads it for every mutant
+        self.session = subprocess.Popen(cmd, cwd=self.mutated.__enter__(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         prepared = self._answer()
         package = {m["id"]: m["package"] for m in prepared["mutants"]}
         everything = sorted({t["test"] for item in items for t in item["tests"]} |
@@ -301,16 +309,19 @@ class Executor:
         self.rust.compute()
 
     def _send(self, obj):
+        """Write one request line to the Go executor."""
         self.session.stdin.write(json.dumps(obj) + "\n")
         self.session.stdin.flush()
 
     def _answer(self):
+        """Read one answer line of the Go executor."""
         line = self.session.stdout.readline()
         if not line:
             raise RuntimeError("the mutation executor ended without an answer (do the tests pass unmutated?)")
         return json.loads(line)
 
     def _mutate_go(self, item):
+        """Measure the mutants of one Go item."""
         self._send({"task": item["id"], "mutants": item["mutants"]})
         return self._answer()
 
@@ -346,8 +357,10 @@ class Executor:
             return self.seeded(item)
         rust = os.path.join(ROOT, "rust")
         if self.stack == "unit-go":
-            return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], project.GO_PACKAGE], cwd=project.go_dir(ROOT),
-                         want="--- PASS: %s" % item["test"])
+            skips = any(re.search(p, item["test"]) for p in project.MAY_SKIP)
+            ok, detail = check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], project.GO_PACKAGE], cwd=project.go_dir(ROOT),
+                               want="--- SKIP: %s" % item["test"] if skips else "--- PASS: %s" % item["test"])
+            return ok, detail
         if self.stack == "unit-rust":
             target = ["--test", item["target"]] if item["target"] else ["--lib"]
             return check(["cargo", "test", "--locked", *target, "--", "--exact", item["test"]], cwd=rust, want="1 passed")

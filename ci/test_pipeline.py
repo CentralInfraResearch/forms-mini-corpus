@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import completeness  # noqa: E402
@@ -14,6 +15,7 @@ import faults  # noqa: E402
 import feedback  # noqa: E402
 import pipeline  # noqa: E402
 import planner  # noqa: E402
+import project  # noqa: E402
 import release  # noqa: E402
 import quality  # noqa: E402
 import stacks  # noqa: E402
@@ -21,6 +23,17 @@ import stacks  # noqa: E402
 
 def obj(key, deps=(), test=False, src=None):
     return {"key": key, "deps": list(deps), "test": test, "src": src or key}
+
+
+
+def sample_config(case):
+    """The tests of the selection rules read a fixed configuration, not the one of the repository they run in."""
+    ops = {"canonical": ("go:formsmini/go.CanonicalDigest", "rust:canonical/canonical_digest()."),
+           "numeric": ("go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token().")}
+    fuzz = {"go": {"canonical": "FuzzCanonical", "numeric": "FuzzNumericToken"}, "rust": {"canonical": "canonical", "numeric": "numeric"}}
+    for patched in (mock.patch.object(stacks, "DIFF_OPS", ops), mock.patch.dict(project.CONF, fuzz=fuzz, second_engine=True)):
+        patched.start()
+        case.addCleanup(patched.stop)
 
 
 class Planner(unittest.TestCase):
@@ -117,6 +130,7 @@ class Feedback(unittest.TestCase):
         self.assertIn("`a` and 1 more", got[0])
 
     def test_a_commit_fuzzes_only_what_it_reaches(self):
+        sample_config(self)
         self.assertEqual([i["id"] for i in stacks.fuzz("go", ["go:formsmini/go.NumericProfileToken"], False)], ["go:numeric"])
         self.assertEqual(stacks.fuzz("rust", ["go:formsmini/go.NumericProfileToken"], False), [])
         self.assertEqual(len(stacks.fuzz("rust", [], True)), 2)
@@ -237,6 +251,7 @@ class SecondEngine(unittest.TestCase):
             self.assertFalse(quality.survivors(bad, reviewed)[0])
 
     def test_the_second_engine_is_the_nightlys(self):
+        sample_config(self)
         self.assertEqual(quality.mutesting("full"), [])
         self.assertEqual(len(quality.mutesting("nightly")), 1)
 
@@ -371,6 +386,7 @@ class Stacks(unittest.TestCase):
                          ["--", "--lib", "--test", "node", "--", "--exact", "m::t", "same"])
 
     def test_the_digest_side_of_an_operation_selects_it_too(self):
+        sample_config(self)
         items = stacks.differential(["go:formsmini/go.CanonicalDigest"], False)
         self.assertEqual({i["op"] for i in items}, {"canonical"})
 

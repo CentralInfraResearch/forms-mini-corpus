@@ -23,10 +23,12 @@ MANIFEST_FILES = project.CONF["manifests"]
 
 
 def lint():
+    """One item per declared linter."""
     return [{"id": "lint:" + name, "weight": 10, "tool": name} for name in LINTS]
 
 
 def coverage():
+    """One item per measured coverage figure of each language."""
     return [{"id": "coverage:" + what, "weight": 20, "what": what} for what in ("line-go", "line-rust", "branch")]
 
 
@@ -54,7 +56,7 @@ def supply(changed_files, everything):
 
 def mutesting(mode):
     """The second mutation engine, on the nightly only: it mutates what the first one does not."""
-    return [{"id": "mutesting:go", "weight": 60, "lang": "go"}] if mode == "nightly" else []
+    return [{"id": "mutesting:go", "weight": 60, "lang": "go"}] if mode == "nightly" and project.CONF.get("second_engine", True) else []
 
 
 def checks(changed_files, everything):
@@ -65,20 +67,25 @@ def checks(changed_files, everything):
 
 
 def run_check(item, root):
-    code, out = command(["bash", "-euo", "pipefail", "-c", item["run"]], os.path.join(root, item["cwd"]))
+    """Run one declared command in the tree under test."""
+    pinned, there = os.path.join(HERE, "upstream"), os.path.join(root, "upstream")
+    if os.path.isdir(pinned) and not os.path.exists(there):   # a gate: the checkouts of the CI, seen from the tree under test
+        os.symlink(pinned, there)
+    code, out = command(["bash", "-eo", "pipefail", "-c", item["run"]], os.path.join(root, item["cwd"]))
     return code == 0, "" if code == 0 else out[-2000:]
 
 
 def command(cmd, cwd, env=None):
     """(returncode, output); a missing tool is a failure, never a pass."""
     try:
-        p = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, **(env or {})), capture_output=True, text=True)
+        p = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, **(env or {})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     except FileNotFoundError:
         return 127, "not installed: " + cmd[0]
-    return p.returncode, p.stdout + p.stderr
+    return p.returncode, p.stdout
 
 
 def run_lint(item, root):
+    """Run one linter; any output is a finding where it says so."""
     lint = LINTS[item["tool"]]
     code, out = command(lint["cmd"], os.path.join(root, lint["cwd"]))
     ok = code == 0 and not (lint.get("silent") and out.strip())
@@ -86,6 +93,7 @@ def run_lint(item, root):
 
 
 def run_supply(item, root):
+    """Run one supply-chain scanner."""
     cmd = (["govulncheck", "./..."] if item["tool"] == "govulncheck" else
            ["cargo", "deny", "--manifest-path", "rust/Cargo.toml", "--config", os.path.join(HERE, "ci", "deny.toml"), "check",
             "advisories", "bans", "sources"])
@@ -112,11 +120,13 @@ def go_statements(profile):
 
 
 def baseline():
+    """The recorded coverage figures of the repository."""
     with open(os.path.join(HERE, "ci", "coverage-baseline.json"), encoding="utf-8") as f:
         return json.load(f)
 
 
 def run_coverage(item, root, tmp):
+    """Measure one coverage figure and judge it."""
     what, out = item["what"], os.path.join(tmp, item["what"] + ".out")
     if what == "line-go":
         code, output = command(["go", "test", "-count=1", "-coverprofile=" + out, project.GO_PACKAGE], project.go_dir(root))
@@ -215,6 +225,7 @@ class Seeded:
         self.clean = {}
 
     def tests(self, lang, build_only=False):
+        """Whether the tests of a language pass on a tree."""
         cmd, where = ((["go", "test", "-count=1", *(["-run", "^$"] if build_only else []), project.GO_PACKAGE], project.GO_MODULE) if lang == "go" else
                       (["cargo", "test", "--locked", *(["--no-run"] if build_only else [])], "rust"))
         return command(cmd, os.path.join(self.tree, where), self.env)

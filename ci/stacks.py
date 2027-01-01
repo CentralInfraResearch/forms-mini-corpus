@@ -17,7 +17,7 @@ SCHEMA = "forms-mini/stack/1"
 MAX_RUNNERS = project.CONF["max_runners"]
 TARGET_SECONDS = 60
 GO_SECONDS_PER_MUTANT, RUST_SECONDS_PER_MUTANT = 0.3, 1.5   # estimates; no measured history yet
-FUZZ_SECONDS = 30
+FUZZ_SECONDS = project.CONF.get("fuzz_seconds", 30)
 NIGHTLY_FUZZ_SECONDS = 600
 NIGHTLY_FUZZ_SHARDS = 2   # of one target, each its share of the time, so that more runners shorten the night
 DIFF_BATCHES, DIFF_BATCH_SIZE = 8, 500
@@ -124,9 +124,10 @@ def unit(lang, objects, hit):
 def catalogue(lang, tree):
     """[(mutant id, file, line)] of every mutant of a language, with the ids its executor knows."""
     if lang == "go":
-        doc = json.loads(run("go-mutants", "list", "--json", "--profile", "all", "--include", project.GO_INCLUDE, cwd=project.go_dir(tree)))
+        with project.mutation_root(tree) as where:
+            doc = json.loads(run("go-mutants", "list", "--json", "--profile", "all", "--include", project.GO_INCLUDE, cwd=where))
         rows = doc if isinstance(doc, list) else doc["mutants"]
-        return [(m["id"], project.GO_PREFIX + m["path"], m["line"]) for m in rows]
+        return [(m["id"], project.MUTANT_PREFIX + m["path"], m["line"]) for m in rows]
     sys.path.insert(0, os.path.join(os.environ["RELAY"], "scripts"))
     import object_queue_rust as oqr
 

@@ -24,7 +24,11 @@ fn main() {
             continue;
         }
         match canonical_bytes(&node(&serde_json::from_str(&line).unwrap())) {
-            Ok(b) => println!("{} {}", String::from_utf8(b.clone()).unwrap(), canonical_digest(&b)),
+            Ok(b) => println!(
+                "{} {}",
+                String::from_utf8(b.clone()).unwrap(),
+                canonical_digest(&b)
+            ),
             Err(e) => println!("error: {e}"),
         }
     }

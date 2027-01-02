@@ -1,5 +1,6 @@
 """The decisions of the Planner, the stacks and the evaluator, without any toolchain."""
 import datetime
+import argparse
 import json
 import os
 import re
@@ -187,6 +188,26 @@ class Project(unittest.TestCase):
             self.assertTrue(quality.run_check(quality.checks(set(), True)[0], ".")[0])
         finally:
             quality.project.CONF["checks"] = declared
+
+
+class Dealing(unittest.TestCase):
+    def test_a_runner_that_gets_no_work_does_not_prepare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            chunks = [[{"id": "a", "weight": 1}]]
+            header = {"take_mode": "fixed", "runners": 2, "items_digest": stacks.digest(chunks)}
+            with open(os.path.join(tmp, "unit-go.json"), "w") as f:
+                json.dump({"header": header, "chunks": chunks}, f)
+            a = argparse.Namespace(stacks=tmp, stack="unit-go", runner=1, remote="none", namespace="n", out=os.path.join(tmp, "out"))
+            with mock.patch.object(pipeline, "prepare") as prepare:
+                pipeline.runner(a)
+            prepare.assert_not_called()
+            with open(os.path.join(tmp, "out", "unit-go-1.json")) as f:
+                self.assertEqual(json.load(f)["results"], [])
+
+    def test_a_stack_can_have_its_own_ceiling_of_runners(self):
+        items = [{"id": str(n), "weight": 100000} for n in range(9)]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(stacks.STACK_RUNNERS, {"x": 2}):
+            self.assertEqual(stacks.close("x", items, {}, tmp)["runners"], 2)
 
 
 class Shards(unittest.TestCase):

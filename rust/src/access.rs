@@ -1,4 +1,5 @@
 //! Access to a node and the digest of its content.
+//! Probe of the inherited verdict: a change of one source file only.
 use sha2::{Digest, Sha256};
 
 /// Lowercase hex SHA-256 of `bytes`.

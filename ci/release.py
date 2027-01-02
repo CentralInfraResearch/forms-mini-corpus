@@ -64,10 +64,12 @@ def open_findings(artifacts, commit, nightly):
 
 
 def sh(*cmd):
+    """Standard output of a command."""
     return subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
 
 
 def api(path):
+    """A GitHub API call through gh."""
     p = sh("gh", "api", path)
     if p.returncode:
         raise RuntimeError("gh api %s: %s" % (path, p.stderr[-300:]))
@@ -117,6 +119,7 @@ def check(repo, commit):
 
 
 def main(argv=None):
+    """Check one commit for release."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--commit", required=True)
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))

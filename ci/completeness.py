@@ -52,23 +52,26 @@ def tests(root, files):
 
 
 def touched(changed, path, first, last):
+    """Whether a changed line falls inside a span."""
     return any(first <= n <= last for n in changed.get(path, ()))
 
 
 def missing_tests(required, docs):
     """The required test functions no item runs."""
     have = {"go": {i["test"] for i in items(docs["unit-go"])},
-            "rust": {(i["target"], i["test"] if i["target"] else i["test"].rsplit("::", 1)[-1]) for i in items(docs["unit-rust"])}}
+            "rust": {(i["target"], i["test"].rsplit("::", 1)[-1]) for i in items(docs["unit-rust"])}}
     return ["unit-%s: %s in %s" % (lang, name, path) for lang, target, name, path, _, _ in required
             if (name if lang == "go" else (target, name)) not in have[lang]]
 
 
 def missing_mutants(lang, required, doc):
+    """The required mutants no item measures."""
     have = {m for i in items(doc) for m in i["mutants"]}
     return ["mutation-%s: mutant %s at %s:%d" % (lang, ident[:12], path, line) for ident, path, line in required if ident not in have]
 
 
 def items(doc):
+    """The items of a closed stack."""
     return [i for part in doc["chunks"] for i in part]
 
 

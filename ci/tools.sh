@@ -21,7 +21,7 @@ if is mutesting; then   # the second engine needs the newer Go
   goinstall_127 github.com/avito-tech/go-mutesting/cmd/go-mutesting@v0.0.0-20261002081621-9ce5f731e321
 fi
 if is supply; then
-  goinstall golang.org/x/vuln/cmd/govulncheck@v1.1.4
+  goinstall golang.org/x/vuln/cmd/govulncheck@v1.11.0
 fi
 if is coverage; then
   rustup component add llvm-tools-preview --toolchain "$RUST_TOOLCHAIN"

@@ -44,14 +44,15 @@ def full_runs(runs):
     return [r for r in runs if r["head_branch"] == "main" and r["event"] in FULL_EVENTS and r["conclusion"] == "success"]
 
 
-def fresh_scan(runs, manifests, manifests_of, now):
+def fresh_scan(runs, manifests, manifests_of, now, scanned):
     """The first successful run on main, younger than a day, whose commit has these manifests; None if there is none. A full run and a
-    nightly scan every dependency, so its success is a clean scan.
+    nightly scan every dependency, so its success is a clean scan. A run that took over the verdict of a pull request scanned nothing:
+    `scanned` says which runs did.
     """
     for r in runs:
         age = now - datetime.datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
         if (r["head_branch"] == "main" and r["event"] in SCAN_EVENTS and r["conclusion"] == "success"
-                and age <= datetime.timedelta(hours=SCAN_MAX_HOURS) and manifests_of(r["head_sha"]) == manifests):
+                and age <= datetime.timedelta(hours=SCAN_MAX_HOURS) and manifests_of(r["head_sha"]) == manifests and scanned(r)):
             return r
     return None
 
@@ -108,8 +109,12 @@ def check(repo, commit):
     def manifests_of(sha):
         return pipeline.tree_digest(sha, pipeline.MANIFESTS)
 
+    def scanned(run):
+        """A run that evaluated its stacks left a CI root."""
+        return any(a["name"] == "ci-root" for a in api("repos/%s/actions/runs/%d/artifacts?per_page=100" % (repo, run["id"]))["artifacts"])
+
     recent = api(runs_of + "&branch=main&status=success")["workflow_runs"]
-    scan = fresh_scan(recent, manifests_of(commit), manifests_of, datetime.datetime.now(datetime.timezone.utc))
+    scan = fresh_scan(recent, manifests_of(commit), manifests_of, datetime.datetime.now(datetime.timezone.utc), scanned)
     stale = [] if scan else ["no scan of these manifests within %d h: gh workflow run pipeline.yml --ref main" % SCAN_MAX_HOURS]
 
     nightly = api(runs_of + "&event=schedule&status=completed&branch=main")["workflow_runs"]

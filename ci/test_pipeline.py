@@ -17,6 +17,7 @@ import feedback  # noqa: E402
 import pipeline  # noqa: E402
 import planner  # noqa: E402
 import project  # noqa: E402
+import inherit  # noqa: E402
 import release  # noqa: E402
 import quality  # noqa: E402
 import stacks  # noqa: E402
@@ -284,15 +285,37 @@ class Release(unittest.TestCase):
 
     def test_the_scan_is_of_today_and_of_these_manifests(self):
         same = lambda sha: "m"
-        self.assertIsNotNone(release.fresh_scan([self.run_of()], "m", same, self.NOW))
-        self.assertIsNone(release.fresh_scan([self.run_of(updated_at="2027-01-01T11:00:00Z")], "m", same, self.NOW))
-        self.assertIsNone(release.fresh_scan([self.run_of()], "other", same, self.NOW))
+        yes = lambda run: True
+        self.assertIsNotNone(release.fresh_scan([self.run_of()], "m", same, self.NOW, yes))
+        self.assertIsNone(release.fresh_scan([self.run_of(updated_at="2027-01-01T11:00:00Z")], "m", same, self.NOW, yes))
+        self.assertIsNone(release.fresh_scan([self.run_of()], "other", same, self.NOW, yes))
+        self.assertIsNone(release.fresh_scan([self.run_of()], "m", same, self.NOW, lambda run: False))   # inherited: no scan
 
     def test_a_finding_of_the_commit_or_of_the_last_nightly_blocks(self):
         def finding(run, sha, name="fuzz-findings-fuzz-go-0"):
             return {"name": name, "workflow_run": {"id": run, "head_sha": sha}}
         self.assertEqual(len(release.open_findings([finding(1, "c1"), finding(2, "c0"), finding(3, "c0")], "c1", 2)), 2)
         self.assertEqual(release.open_findings([finding(1, "c0"), finding(2, "c1", "ci-root")], "c1", None), [])
+
+
+class Inherit(unittest.TestCase):
+    CHECK = {"name": "gate", "app": {"client_id": "me"}, "conclusion": "success", "started_at": "2027-01-02T10:00:00Z"}
+
+    def why(self, tree="t", ci_after="c", head_tree="t", checks=None, client="me"):
+        return inherit.refusal(tree, "c", ci_after, head_tree, [self.CHECK] if checks is None else checks, client)
+
+    def test_only_the_judged_tree_with_an_unchanged_ci_is_taken_over(self):
+        self.assertIsNone(self.why())
+        self.assertIn("tree", self.why(head_tree="other"))
+        self.assertIn("CI", self.why(ci_after="other"))
+        self.assertTrue(self.why(client=""))
+
+    def test_only_the_latest_successful_check_of_the_gate_app_counts(self):
+        self.assertTrue(self.why(checks=[]))
+        self.assertTrue(self.why(checks=[dict(self.CHECK, app={"client_id": "somebody"})]))
+        self.assertTrue(self.why(checks=[dict(self.CHECK, name="other")]))
+        later = dict(self.CHECK, conclusion="failure", started_at="2027-01-02T11:00:00Z")
+        self.assertIn("failure", self.why(checks=[self.CHECK, later]))
 
 
 class SecondEngine(unittest.TestCase):

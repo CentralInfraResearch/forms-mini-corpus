@@ -3,7 +3,7 @@ name: pipeline
 #   full     started by hand: no base
 #   (a v* tag runs no test: release.yml checks what ran here)
 #   (a push to another branch gets advisory feedback: commit.yml)
-#   main     push to main (a merged pull request): full
+#   main     push to main (a merged pull request): full, unless the merged tree is the one the gate judged (ci/inherit.py)
 #   (pull requests into main are judged by gate.yml)
 #   nightly  main: base is the last successful nightly
 # Any mode runs full when no ancestor of the base has a successful root, or the CI itself (.github, ci) changed.
@@ -29,8 +29,32 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
   NAMESPACE: pq/${{ github.run_id }}-${{ github.run_attempt }}
 jobs:
+  inherit:
+    name: verdict of the pull request, if the merged tree is the one it judged
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      from: ${{ steps.i.outputs.from }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: i
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIENT_ID: ${{ vars.GATE_APP_CLIENT_ID }}
+        run: |
+          python3 ci/inherit.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --client-id "$CLIENT_ID" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
   plan:
     name: plan (planner and stack preprocessors)
+    needs: inherit
+    if: ${{ needs.inherit.outputs.from == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

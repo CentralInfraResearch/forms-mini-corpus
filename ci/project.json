@@ -136,5 +136,9 @@
         "^rust:tests/numeric_profile::"
       ]
     }
-  ]
+  ],
+  "max_item_mutants": {
+    "go": 8,
+    "rust": 4
+  }
 }

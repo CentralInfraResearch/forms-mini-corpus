@@ -11,6 +11,7 @@ import (
 	forms "formsmini/go"
 )
 
+// node builds the corpus node an input line describes.
 func node(v any) *forms.Node {
 	switch x := v.(type) {
 	case nil:
@@ -41,6 +42,7 @@ func node(v any) *forms.Node {
 	panic("unknown JSON value")
 }
 
+// main prints what the Go side answers for every input line, for the differential test.
 func main() {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 1<<24)

@@ -1,3 +1,4 @@
+//! The corpus: the Rust side of the extracted operations.
 pub mod access;
 pub mod canonical;
 pub mod node;

@@ -11,7 +11,7 @@ go / rust preprocessors -> one source DAG (Merkle key per object) -> Planner (af
 | full | started by hand | none |
 | release | push of a `v*` tag | no test runs: `release.yml` checks what already ran (see Release) |
 | commit (`commit.yml`, advisory) | push to any branch but `main` | nearest ancestor with a successful commit or main run |
-| main | push to `main` (a merged pull request) | none: always full |
+| main | push to `main` (a merged pull request) | none: full, or taken over from the gate (see below) |
 | pr (`gate.yml`) | pull request into `main`, through `signal.yml` (also fuzzes) | head of `main` |
 | nightly | schedule on `main` | last successful nightly |
 
@@ -108,6 +108,14 @@ A nightly narrows the tests to the change since the last successful nightly, and
 fault case, every fuzz target for ten minutes (two shards of five) with the corpus kept between nights, fresh advisory databases, and a second mutation
 engine (`go-mutesting`, stack `mutesting`) whose survivors fail the run unless listed in `ci/equivalent-mutants.json` with a reason.
 By hand: `gh workflow run pipeline.yml -f mode=nightly`.
+
+## Taking over the gate's verdict
+
+A merge to `main` runs nothing when the merged tree is bit for bit the tree the gate judged, the merge did not change the CI, and the
+latest `gate` check on the pull request head was written by the gate App with success (`inherit.py`). The gate runs the CI of `main`, so
+a merge that changes the CI always runs full: the new CI has not run yet. This needs the ruleset's "up to date" requirement, else the two
+trees differ and the pipeline simply runs. An inherited run has no CI root and scanned nothing, so it is no evidence for a release:
+`gh workflow run pipeline.yml --ref main` first. Long fuzzing and the fault cases then run in the nightly and in releases, not per merge.
 
 ## Release
 

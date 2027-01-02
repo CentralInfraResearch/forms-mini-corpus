@@ -142,8 +142,8 @@ def affected(head, base, everything=False):
     """The sorted ids of the head objects a change reaches.
 
     An object is affected when its closure key differs from the base (or it is new). On top of that, when test code was rewritten or a
-    test disappeared, what that test reaches is affected too: a weakened test must measure again what it used to check. A test whose
-    key changed only because of the code under it was not rewritten and widens nothing. Without a base every object is affected.
+    test disappeared, what that test reaches or used to reach is affected too: a weakened test must measure again what it used to check.
+    A test whose key changed only because of the code under it was not rewritten and widens nothing. Without a base every object is affected.
     """
     if everything or base is None:
         return sorted(head)
@@ -151,4 +151,4 @@ def affected(head, base, everything=False):
     edited = {i for i, o in head.items() if o["test"] and (i not in base or base[i]["src"] != o["src"])}
     rewritten = [i for i, o in head.items() if o["test"] and edited & reach(head, [i])]
     gone = [i for i, o in base.items() if o["test"] and i not in head]
-    return sorted(changed | {i for i in reach(head, rewritten) | reach(base, gone) if i in head})
+    return sorted(changed | {i for i in reach(head, rewritten) | reach(base, rewritten + gone) if i in head})

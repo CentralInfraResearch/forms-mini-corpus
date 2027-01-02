@@ -51,6 +51,39 @@ class Planner(unittest.TestCase):
         head = dict(self.base, t=obj("3x", ["a"], True))
         self.assertEqual(planner.affected(head, self.base), ["a", "t"])
 
+    def test_a_rewritten_test_takes_both_its_old_and_new_dependencies(self):
+        base = {"a": obj("1"), "b": obj("2"), "c": obj("3"), "d": obj("4"), "t": obj("5", ["a", "b"], True),
+                "gone": obj("6"), "u": obj("7", ["d"], True)}
+        base["t"]["deps"].append("gone")
+        head = dict(base, t=obj("5x", ["a", "c"], True))
+        del head["gone"]
+        self.assertEqual(planner.affected(head, base), ["a", "b", "c", "t"])
+
+    def test_a_rewritten_test_helper_takes_what_its_test_used_to_reach(self):
+        base = {"a": obj("1"), "b": obj("2"), "c": obj("3"), "d": obj("4"),
+                "h": obj("5", ["a", "b"], True), "t": obj("6", ["h", "c"], True), "u": obj("7", ["d"], True)}
+        head = dict(base, h=obj("5x", ["a"], True), t=obj("6x", ["h", "c"], True, src="6"))
+        self.assertEqual(planner.affected(head, base), ["a", "b", "c", "h", "t"])
+
+    def test_a_weakened_test_still_selects_mutants_of_its_old_target(self):
+        for lang in ("go", "rust"):
+            with self.subTest(lang=lang):
+                a, b, c = (lang + ":m." + n for n in ("A", "B", "C"))
+                t = "go:m.TestAB" if lang == "go" else "rust:test::test_ab()."
+                file = "go/m.go" if lang == "go" else "rust/src/m.rs"
+                test_file = "go/m_test.go" if lang == "go" else "rust/tests/m.rs"
+                def located(o, path, line, entry=False):
+                    return dict(o, lang=lang, file=path, line=line, end_line=line, entry=entry)
+                base = {a: located(obj("1"), file, 1), b: located(obj("2"), file, 2), c: located(obj("3"), file, 3),
+                        t: located(obj("4", [a, b], True), test_file, 1, True)}
+                head = dict(base, **{t: located(obj("4x", [a], True), test_file, 1, True)})
+                hit = planner.affected(head, base)
+                mutants = [("mutA", file, 1), ("mutB", file, 2), ("mutC", file, 3)]
+                items = stacks.mutation(lang, mutants, head, hit, {test_file}, False)
+                self.assertEqual({m for item in items for m in item["mutants"]}, {"mutA", "mutB"})
+                # B has no reaching test left: its mutation item must use the all-tests fallback.
+                self.assertEqual(next(i for i in items if i["id"] == b)["tests"], [])
+
     def test_a_changed_dependency_does_not_widen_to_everything_its_test_reaches(self):
         base = {"a": obj("1"), "b": obj("2"), "t": obj("3", ["a", "b"], True)}
         head = dict(base, a=obj("1x"), t=obj("3x", ["a", "b"], True, src="3"))

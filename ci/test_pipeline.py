@@ -432,9 +432,10 @@ class Stacks(unittest.TestCase):
         self.assertEqual(tests, {"go:p.a": ["TestA"], "file:go/a.go": []})
 
     def test_the_rust_selection_arguments(self):
-        self.assertEqual(pipeline.selection([]), [])
+        every = ["--test-tool=nextest", "--", "--no-tests=pass"]   # a filter that finds nothing must not kill the mutant
+        self.assertEqual(pipeline.selection([]), every)
         self.assertEqual(pipeline.selection([{"target": "node", "test": "same"}, {"target": None, "test": "m::t"}]),
-                         ["--", "--lib", "--test", "node", "--", "--exact", "m::t", "same"])
+                         every + ["--lib", "--test", "node", "-E", "test(=m::t) | test(=same)"])
 
     def test_the_digest_side_of_an_operation_selects_it_too(self):
         sample_config(self)

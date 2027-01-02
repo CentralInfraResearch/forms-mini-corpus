@@ -243,12 +243,15 @@ def inputs(op, batch, count):
 
 
 def selection(tests):
-    """The cargo-mutants arguments that run exactly these Rust tests; none for an empty list (every test)."""
+    """The cargo-mutants arguments that run the Rust tests with nextest: exactly these ones; every test for an empty list.
+    A filter that matches nothing must pass, so that the mutant survives: nextest's own default would count it as caught.
+    """
+    args = ["--test-tool=nextest", "--", "--no-tests=pass"]
     if not tests:
-        return []
+        return args
     targets = sorted({t["target"] or "" for t in tests})
-    flags = [a for t in targets for a in (["--test", t] if t else ["--lib"])]
-    return ["--", *flags, "--", "--exact", *sorted({t["test"] for t in tests})]
+    args += [a for t in targets for a in (["--test", t] if t else ["--lib"])]
+    return [*args, "-E", " | ".join("test(=%s)" % name for name in sorted({t["test"] for t in tests}))]
 
 
 class Executor:
@@ -318,7 +321,7 @@ class Executor:
         import objmutexec_rust as relay
 
         class Selected(relay.Session):
-            selection = []
+            selection = selection([])   # the global: every test
 
             def _run(self, args, what):
                 return super()._run(args + self.selection if "-F" in args else args, what)
@@ -353,8 +356,8 @@ class Executor:
         self.rust.selection = selection(item["tests"])
         answer = self.rust.measure(item["id"], item["mutants"])
         lived = [v["id"] for v in answer.get("mutants", []) if v["status"] == "LIVED"]
-        if lived and self.rust.selection:
-            self.rust.selection = []
+        if lived and item["tests"]:
+            self.rust.selection = selection([])
             again = self.rust.measure(item["id"], lived)
             if again.get("error"):
                 return again

@@ -99,6 +99,7 @@ def plan(a):
 
     head_graph = planner.graph(ROOT)
     stacks.check_ops(head_graph)
+    quality.check_reaches(head_graph)
     base_graph = None
     if not full and not changed_env:
         with tempfile.TemporaryDirectory() as d:
@@ -134,7 +135,7 @@ def plan(a):
         "seeded": lambda: quality.seeded(quality.defects(), changed_files, everything or nightly),
         "supply": lambda: quality.supply(changed_files, everything or nightly),
         "mutesting": lambda: quality.mutesting(a.mode),
-        "checks": lambda: quality.checks(changed_files, everything or nightly),
+        "checks": lambda: quality.checks(changed_files, everything or nightly, hit),
     }
     known = read_weights(a.weights)
     with open(os.path.join(a.out, "known-weights.json"), "w", encoding="utf-8") as f:
@@ -157,6 +158,7 @@ def plan(a):
 
 
 CLAIM_ATTEMPTS = 8
+GROUP_MUTANTS_PER_CPU = 8   # mutants a Go mutation task holds per thread: fewer leave threads idle at its end
 RUST_MUTANT_MEMORY = 6 << 30   # address space of the Rust mutation runner and of all it starts
 
 
@@ -185,6 +187,20 @@ class Claims:
                 return seen.stdout.split()[0] == blob   # ours when the answer of the push was lost
             time.sleep(min(60, 2 ** attempt) * (0.5 + random.random()))   # the remote refused to serve: wait, runners apart
         raise RuntimeError("claim push failed: " + p.stderr[-500:])
+
+
+def grouped(parts, least):
+    """The claimed items in groups of at least `least` mutants (the last one may be smaller); claiming goes on only as far as needed."""
+    group, size = [], 0
+    for part in parts:
+        for item in part:
+            group.append(item)
+            size += len(item["mutants"])
+        if size >= least:
+            yield group
+            group, size = [], 0
+    if group:
+        yield group
 
 
 def depth(take_mode, slots):
@@ -227,12 +243,15 @@ def inputs(op, batch, count):
 
 
 def selection(tests):
-    """The cargo-mutants arguments that run exactly these Rust tests; none for an empty list (every test)."""
+    """The cargo-mutants arguments that run the Rust tests with nextest: exactly these ones; every test for an empty list.
+    A filter that matches nothing must pass, so that the mutant survives: nextest's own default would count it as caught.
+    """
+    args = ["--test-tool=nextest", "--", "--no-tests=pass"]
     if not tests:
-        return []
+        return args
     targets = sorted({t["target"] or "" for t in tests})
-    flags = [a for t in targets for a in (["--test", t] if t else ["--lib"])]
-    return ["--", *flags, "--", "--exact", *sorted({t["test"] for t in tests})]
+    args += [a for t in targets for a in (["--test", t] if t else ["--lib"])]
+    return [*args, "-E", " | ".join("test(=%s)" % name for name in sorted({t["test"] for t in tests}))]
 
 
 class Executor:
@@ -302,7 +321,7 @@ class Executor:
         import objmutexec_rust as relay
 
         class Selected(relay.Session):
-            selection = []
+            selection = selection([])   # the global: every test
 
             def _run(self, args, what):
                 return super()._run(args + self.selection if "-F" in args else args, what)
@@ -337,8 +356,8 @@ class Executor:
         self.rust.selection = selection(item["tests"])
         answer = self.rust.measure(item["id"], item["mutants"])
         lived = [v["id"] for v in answer.get("mutants", []) if v["status"] == "LIVED"]
-        if lived and self.rust.selection:
-            self.rust.selection = []
+        if lived and item["tests"]:
+            self.rust.selection = selection([])
             again = self.rust.measure(item["id"], lived)
             if again.get("error"):
                 return again
@@ -389,17 +408,28 @@ class Executor:
             return check(["cargo", "+" + FUZZ_NIGHTLY, "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", project.CONF["fuzz"]["rust"][item["target"]], "--", "-max_total_time=%d" % item["seconds"]], cwd=rust)
         with self.lock:
             answer = self._mutate_go(item) if self.stack == "mutation-go" else self._mutate_rust(item)
-        if answer.get("error"):
-            return False, answer["error"]
-        got = {v["id"]: v["status"] for v in answer["mutants"]}
-        bad = {"%s %s" % (item["where"].get(i, "?"), i[:12]): got.get(i, "MISSING")
-               for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
-        how = "%d mutants, %s selected tests, %d widened" % (
-            len(item["mutants"]), len(item["tests"]) or "no", sum(bool(v.get("widened")) for v in answer["mutants"]))
-        counted = {"total": len(item["mutants"]), "bad": len(bad)}
-        said = how if not bad else "%s, not killed: %s" % (how, bad)
-        # with a threshold the survivors are judged over the whole stack, by the evaluator
-        return (True if project.CONF["mutation"] else not bad), said, counted
+        return judged(item, answer)
+
+    def many(self, items):
+        """The answers of several Go items measured as one task, so that no thread waits for the slowest mutant of a small item."""
+        with self.lock:
+            answer = self._mutate_go({"id": items[0]["id"], "mutants": [m for i in items for m in i["mutants"]]})
+        return [judged(i, answer) for i in items]
+
+
+def judged(item, answer):
+    """(ok, detail, counted) of one mutation item from an executor's answer, which may cover more than this item."""
+    if answer.get("error"):
+        return False, answer["error"]
+    got = {v["id"]: v["status"] for v in answer["mutants"] if v["id"] in item["mutants"]}
+    bad = {"%s %s" % (item["where"].get(i, "?"), i[:12]): got.get(i, "MISSING")
+           for i in item["mutants"] if got.get(i) not in ("KILLED", "TIMED OUT", "NOT VIABLE")}
+    how = "%d mutants, %s selected tests, %d widened" % (
+        len(item["mutants"]), len(item["tests"]) or "no", sum(bool(v.get("widened")) for v in answer["mutants"] if v["id"] in got))
+    counted = {"total": len(item["mutants"]), "bad": len(bad)}
+    said = how if not bad else "%s, not killed: %s" % (how, bad)
+    # with a threshold the survivors are judged over the whole stack, by the evaluator
+    return (True if project.CONF["mutation"] else not bad), said, counted
 
 
 def prepare(stack, tmp, items):
@@ -436,34 +466,43 @@ def runner(a):
             elif claims.take("%s/%d" % (a.stack, n)):
                 yield part
 
-    def one(item):
+    def work(items):
+        """The results of the items of one submission: one item, or a group the Go mutation executor measures together."""
         start = time.time()
-        counted = None
         try:
-            ok, detail, *rest = execute(item)
-            counted = rest[0] if rest else None
+            answers = execute.many(items) if together else [execute(i) for i in items]
         except Exception as exc:   # a broken item is a failed item, never a missing one
-            ok, detail = False, repr(exc)
-        print("%s %s %.1fs %s" % ("ok  " if ok else "FAIL", item["id"], time.time() - start, detail), flush=True)
-        result = {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner, "detail": detail[-2000:]}
-        return dict(result, mutants=counted) if counted else result
+            answers = [(False, repr(exc))] * len(items)
+        took, sizes = time.time() - start, [len(i.get("mutants", [0])) for i in items]
+        out = []
+        for item, (ok, detail, *rest), size in zip(items, answers, sizes):
+            seconds = took * size / max(sum(sizes), 1)   # a group's time, shared by the mutants
+            print("%s %s %.1fs %s" % ("ok  " if ok else "FAIL", item["id"], seconds, detail), flush=True)
+            result = {"id": item["id"], "ok": ok, "seconds": round(seconds, 2), "runner": a.runner, "detail": detail[-2000:]}
+            out.append(dict(result, mutants=rest[0]) if rest else result)
+        return out
 
     source, running, results = taken(), set(), []
     # the work is asked for first: a runner that starts after the stack is empty must not spend minutes getting ready for it
     first = next(source, None)
     execute = prepare(a.stack, tmp, [i for part in chunks for i in part]) if first is not None else None
     source, more = itertools.chain([first] if first is not None else [], source), first is not None
+    together = a.stack == "mutation-go" and hasattr(execute, "many")   # a failed preparation has no `many`
+    if together:
+        source = grouped(source, GROUP_MUTANTS_PER_CPU * execute.cpu)
+    else:
+        source = ([item] for part in source for item in part)
     with cf.ThreadPoolExecutor(execute.slots if execute else 1) as pool:
         while more or running:
-            while more and len(running) < depth(header["take_mode"], execute.slots):
-                part = next(source, None)
-                if part is None:
+            while more and len(running) < depth(header["take_mode"], execute.slots if execute else 1):
+                items = next(source, None)
+                if items is None:
                     more = False
                 else:
-                    running |= {pool.submit(one, i) for i in part}
+                    running.add(pool.submit(work, items))
             if running:
                 done, running = cf.wait(running, return_when=cf.FIRST_COMPLETED)
-                results += [d.result() for d in done]
+                results += [r for d in done for r in d.result()]
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "%s-%d.json" % (a.stack, a.runner)), "w", encoding="utf-8") as f:

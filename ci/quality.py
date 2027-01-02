@@ -6,6 +6,7 @@ under test. Coverage baselines only warn; the gate is the 90 % threshold.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,11 +60,25 @@ def mutesting(mode):
     return [{"id": "mutesting:go", "weight": 60, "lang": "go"}] if mode == "nightly" and project.CONF.get("second_engine", True) else []
 
 
-def checks(changed_files, everything):
-    """The declared commands of the project: all of them when everything runs, else those whose paths changed (none declared: always)."""
+def checks(changed_files, everything, affected=()):
+    """The declared commands of the project. All of them when everything runs; else those whose `paths` changed or whose `reaches`
+    names an affected object of the DAG. A check that declares neither always runs. The evaluator has no DAG and asks without
+    `affected`: what it requires is what the paths say.
+    """
+    def wanted(c):
+        paths, reaches = c.get("paths", []), c.get("reaches", [])
+        return (everything or not (paths or reaches) or any(f.startswith(tuple(paths)) for f in changed_files)
+                or any(re.search(r, o) for r in reaches for o in affected))
+
     return [{"id": "check:" + c["id"], "weight": c.get("weight", 30), "run": c["run"], "cwd": c.get("cwd", ".")}
-            for c in project.CONF["checks"]
-            if everything or not c.get("paths") or any(f.startswith(tuple(c["paths"])) for f in changed_files)]
+            for c in project.CONF["checks"] if wanted(c)]
+
+
+def check_reaches(objects):
+    """A `reaches` that names no object would leave its check out of every narrowed run."""
+    gone = ["%s: %s" % (c["id"], r) for c in project.CONF["checks"] for r in c.get("reaches", []) if not any(re.search(r, o) for o in objects)]
+    if gone:
+        raise RuntimeError("checks reach objects that are not in the graph: %s" % gone)
 
 
 def run_check(item, root):

@@ -210,6 +210,36 @@ class Dealing(unittest.TestCase):
             self.assertEqual(stacks.close("x", items, {}, tmp)["runners"], 2)
 
 
+class Feeding(unittest.TestCase):
+    def test_small_items_are_grouped_until_the_threads_have_work(self):
+        item = lambda n, k: {"id": str(n), "mutants": ["%s-%d" % (n, x) for x in range(k)]}
+        parts = iter([[item(1, 2)], [item(2, 1)], [item(3, 9)], [item(4, 1)]])
+        self.assertEqual([[i["id"] for i in g] for g in pipeline.grouped(parts, 8)], [["1", "2", "3"], ["4"]])
+        self.assertEqual(list(pipeline.grouped(iter([]), 8)), [])
+
+    def test_the_answer_of_a_group_is_split_by_mutant(self):
+        answer = {"mutants": [{"id": "a", "status": "KILLED"}, {"id": "b", "status": "LIVED", "widened": True}]}
+        of = lambda m: pipeline.judged({"id": m, "mutants": [m], "tests": [], "where": {}}, answer)
+        self.assertEqual(of("a")[2], {"total": 1, "bad": 0})
+        self.assertEqual(of("b")[2], {"total": 1, "bad": 1})
+        self.assertIn("1 widened", of("b")[1])
+        self.assertIn("0 widened", of("a")[1])
+        self.assertEqual(of("missing")[2], {"total": 1, "bad": 1})
+
+    def test_a_check_is_selected_by_what_the_change_reaches(self):
+        declared = [{"id": "edit", "run": "true", "reaches": ["TestDumpEdit"]}, {"id": "docs", "run": "true", "paths": ["docs/"]},
+                    {"id": "always", "run": "true"}]
+        with mock.patch.dict(quality.project.CONF, checks=declared):
+            ids = lambda *a: [c["id"] for c in quality.checks(*a)]
+            self.assertEqual(ids({"go/x.go"}, False, ["go:p.TestDumpEditOutcomes"]), ["check:edit", "check:always"])
+            self.assertEqual(ids({"go/x.go"}, False, ["go:p.TestOther"]), ["check:always"])
+            self.assertEqual(ids({"docs/a"}, False, []), ["check:docs", "check:always"])
+            self.assertEqual(len(ids(set(), True)), 3)
+            quality.check_reaches(["go:p.TestDumpEditOutcomes"])
+            with self.assertRaises(RuntimeError):
+                quality.check_reaches(["go:p.TestRenamed"])
+
+
 class Shards(unittest.TestCase):
     def test_shards_split_the_time_of_a_target(self):
         whole, split = stacks.fuzz("go", (), True, 600), stacks.fuzz("go", (), True, 600, 2)
@@ -402,9 +432,10 @@ class Stacks(unittest.TestCase):
         self.assertEqual(tests, {"go:p.a": ["TestA"], "file:go/a.go": []})
 
     def test_the_rust_selection_arguments(self):
-        self.assertEqual(pipeline.selection([]), [])
+        every = ["--test-tool=nextest", "--", "--no-tests=pass"]   # a filter that finds nothing must not kill the mutant
+        self.assertEqual(pipeline.selection([]), every)
         self.assertEqual(pipeline.selection([{"target": "node", "test": "same"}, {"target": None, "test": "m::t"}]),
-                         ["--", "--lib", "--test", "node", "--", "--exact", "m::t", "same"])
+                         every + ["--lib", "--test", "node", "-E", "test(=m::t) | test(=same)"])
 
     def test_the_digest_side_of_an_operation_selects_it_too(self):
         sample_config(self)

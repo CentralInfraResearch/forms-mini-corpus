@@ -1,31 +1,140 @@
 {
-  "go": {"module": ".", "package": "./go", "pattern": "./go/..."},
-  "data_paths": ["testdata"],
-  "manifests": ["go.mod", "go.sum", "rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml"],
+  "go": {
+    "module": ".",
+    "package": "./go",
+    "pattern": "./go/..."
+  },
+  "data_paths": [
+    "testdata"
+  ],
+  "manifests": [
+    "go.mod",
+    "go.sum",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/rust-toolchain.toml"
+  ],
   "max_runners": 4,
   "fuzz": {
-    "go": {"canonical": "FuzzCanonical", "numeric": "FuzzNumericToken"},
-    "rust": {"canonical": "canonical", "numeric": "numeric"}
+    "go": {
+      "canonical": "FuzzCanonical",
+      "numeric": "FuzzNumericToken"
+    },
+    "rust": {
+      "canonical": "canonical",
+      "numeric": "numeric"
+    }
   },
   "differential": {
-    "dumpers": ["ci/diffdump/main.go", "rust/examples/diffdump.rs"],
+    "dumpers": [
+      "ci/diffdump/main.go",
+      "rust/examples/diffdump.rs"
+    ],
     "ops": {
-      "canonical": {"files": ["go/canonical.go", "rust/src/canonical.rs"],
-                    "objects": ["go:formsmini/go.CanonicalBytes", "go:formsmini/go.CanonicalDigest",
-                                "rust:canonical/canonical_bytes().", "rust:canonical/canonical_digest()."]},
-      "numeric": {"files": ["go/numericprofile.go", "rust/src/numeric_profile.rs"],
-                  "objects": ["go:formsmini/go.NumericProfileToken", "rust:numeric_profile/numeric_profile_token()."]}
+      "canonical": {
+        "files": [
+          "go/canonical.go",
+          "rust/src/canonical.rs"
+        ],
+        "objects": [
+          "go:formsmini/go.CanonicalBytes",
+          "go:formsmini/go.CanonicalDigest",
+          "rust:canonical/canonical_bytes().",
+          "rust:canonical/canonical_digest()."
+        ]
+      },
+      "numeric": {
+        "files": [
+          "go/numericprofile.go",
+          "rust/src/numeric_profile.rs"
+        ],
+        "objects": [
+          "go:formsmini/go.NumericProfileToken",
+          "rust:numeric_profile/numeric_profile_token()."
+        ]
+      }
     }
   },
   "lints": {
-    "gofmt": {"cwd": ".", "cmd": ["gofmt", "-l", "go", "ci"], "silent": true},
-    "go-vet": {"cwd": ".", "cmd": ["go", "vet", "./go/...", "./ci/..."]},
-    "staticcheck": {"cwd": ".", "cmd": ["staticcheck", "-checks=all,-ST1000,-ST1003,-ST1016,-ST1020,-ST1021,-ST1022", "./go/...", "./ci/..."]},
-    "deadcode": {"cwd": ".", "cmd": ["deadcode", "-test", "./go/...", "./ci/..."], "silent": true},
-    "rustfmt": {"cwd": "rust", "cmd": ["cargo", "fmt", "--check"]},
-    "clippy": {"cwd": "rust", "cmd": ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]}
+    "gofmt": {
+      "cwd": ".",
+      "cmd": [
+        "gofmt",
+        "-l",
+        "go",
+        "ci"
+      ],
+      "silent": true
+    },
+    "go-vet": {
+      "cwd": ".",
+      "cmd": [
+        "go",
+        "vet",
+        "./go/...",
+        "./ci/..."
+      ]
+    },
+    "staticcheck": {
+      "cwd": ".",
+      "cmd": [
+        "staticcheck",
+        "-checks=all,-ST1000,-ST1003,-ST1016,-ST1020,-ST1021,-ST1022",
+        "./go/...",
+        "./ci/..."
+      ]
+    },
+    "deadcode": {
+      "cwd": ".",
+      "cmd": [
+        "deadcode",
+        "-test",
+        "./go/...",
+        "./ci/..."
+      ],
+      "silent": true
+    },
+    "rustfmt": {
+      "cwd": "rust",
+      "cmd": [
+        "cargo",
+        "fmt",
+        "--check"
+      ]
+    },
+    "clippy": {
+      "cwd": "rust",
+      "cmd": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    }
   },
-  "seeded_files": ["go/canonical.go", "rust/src/canonical.rs"],
+  "seeded_files": [
+    "go/canonical.go",
+    "rust/src/canonical.rs"
+  ],
   "mutation": null,
-  "checks": []
+  "checks": [
+    {
+      "id": "numeric-go",
+      "run": "go test -count=1 -run '^TestNumericProfile' ./go",
+      "reaches": [
+        "^go:.*\\.TestNumericProfileTokens$"
+      ]
+    },
+    {
+      "id": "numeric-rust",
+      "run": "cargo test --locked --test numeric_profile",
+      "cwd": "rust",
+      "reaches": [
+        "^rust:tests/numeric_profile::"
+      ]
+    }
+  ]
 }

@@ -1,3 +1,4 @@
+//! Access to a node and the digest of its content.
 use sha2::{Digest, Sha256};
 
 /// Lowercase hex SHA-256 of `bytes`.

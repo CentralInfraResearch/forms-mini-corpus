@@ -1,3 +1,4 @@
+//! Fuzz target of the numeric profile.
 #![no_main]
 use forms_mini::*;
 use libfuzzer_sys::fuzz_target;

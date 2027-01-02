@@ -85,6 +85,8 @@ jobs:
           cache: false
       - name: Rust toolchain with rust-analyzer
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rust-analyzer
+      - name: Documentation gate, before anything expensive (a failure here stops the run)
+        run: RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" python3 "$FORMS/tools/docgate/docgate.py" --root "$GITHUB_WORKSPACE"
       - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b  # v2.91.15
         with:
           tool: cargo-mutants@27.1.0

@@ -10,14 +10,17 @@ out = pathlib.Path(__file__).resolve().parent
 
 
 def git(*a):
+    """Run git and return its output."""
     return subprocess.run(["git", "-C", src, *a], check=True, capture_output=True, text=True).stdout
 
 
 def show(path):
+    """The content of one file at the pinned source commit."""
     return git("show", f"{rev}:{path}")
 
 
 def put(path, text):
+    """Write one extracted file of the corpus."""
     p = out / path
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text)

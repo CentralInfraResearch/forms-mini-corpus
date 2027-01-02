@@ -15,6 +15,7 @@ from planner import reach, run
 
 SCHEMA = "forms-mini/stack/1"
 MAX_RUNNERS = project.CONF["max_runners"]
+STACK_RUNNERS = project.CONF.get("stack_runners", {})   # a lower ceiling where getting ready costs more than it saves
 TARGET_SECONDS = 60
 GO_SECONDS_PER_MUTANT, RUST_SECONDS_PER_MUTANT = 0.3, 1.5   # estimates; no measured history yet
 FUZZ_SECONDS = project.CONF.get("fuzz_seconds", 30)
@@ -85,7 +86,7 @@ def close(name, items, meta, outdir, known=None, static=False):
     """Write the stack with its header, once and in one step."""
     measured = weigh(name, items, known or {})
     total = sum(i["weight"] for i in items)
-    runners = min(MAX_RUNNERS, len(items), max(1, math.ceil(total / TARGET_SECONDS))) if items else 0
+    runners = min(STACK_RUNNERS.get(name, MAX_RUNNERS), len(items), max(1, math.ceil(total / TARGET_SECONDS))) if items else 0
     mode, chunks = chunk(items, runners)
     if static and chunks:
         mode = "fixed"   # the chunks are dealt round robin, heaviest first

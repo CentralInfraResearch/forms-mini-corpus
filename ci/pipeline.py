@@ -4,6 +4,7 @@ import argparse
 import base64
 import concurrent.futures as cf
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -426,7 +427,6 @@ def runner(a):
         raise SystemExit("the stack does not match its header")
     claims = Claims(a.remote, a.namespace, os.environ.pop("QUEUE_TOKEN", None))
     tmp = tempfile.mkdtemp()
-    execute = prepare(a.stack, tmp, [i for part in chunks for i in part])
 
     def taken():
         for n, part in enumerate(chunks):
@@ -448,8 +448,12 @@ def runner(a):
         result = {"id": item["id"], "ok": ok, "seconds": round(time.time() - start, 2), "runner": a.runner, "detail": detail[-2000:]}
         return dict(result, mutants=counted) if counted else result
 
-    source, running, results, more = taken(), set(), [], True
-    with cf.ThreadPoolExecutor(execute.slots) as pool:
+    source, running, results = taken(), set(), []
+    # the work is asked for first: a runner that starts after the stack is empty must not spend minutes getting ready for it
+    first = next(source, None)
+    execute = prepare(a.stack, tmp, [i for part in chunks for i in part]) if first is not None else None
+    source, more = itertools.chain([first] if first is not None else [], source), first is not None
+    with cf.ThreadPoolExecutor(execute.slots if execute else 1) as pool:
         while more or running:
             while more and len(running) < depth(header["take_mode"], execute.slots):
                 part = next(source, None)

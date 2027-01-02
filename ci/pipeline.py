@@ -8,6 +8,7 @@ import json
 import os
 import random
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -155,6 +156,7 @@ def plan(a):
 
 
 CLAIM_ATTEMPTS = 8
+RUST_MUTANT_MEMORY = 6 << 30   # address space of the Rust mutation runner and of all it starts
 
 
 class Claims:
@@ -192,10 +194,11 @@ def depth(take_mode, slots):
 
 
 def check(cmd, cwd=ROOT, env=None, want=None):
-    """(ok, detail) of a test command; `want` must appear in the output, so that running nothing is not a pass."""
+    """(ok, detail) of a test command; `want` (or one of them) must appear in the output, so that running nothing is not a pass."""
     p = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, **(env or {})), capture_output=True, text=True)
     out = p.stdout + p.stderr
-    ok = p.returncode == 0 and (want is None or want in out)
+    wanted = (want,) if isinstance(want, str) else want
+    ok = p.returncode == 0 and (wanted is None or any(w in out for w in wanted))
     return ok, "" if ok else out[-2000:]
 
 
@@ -304,6 +307,9 @@ class Executor:
                 return super()._run(args + self.selection if "-F" in args else args, what)
 
         os.environ["CIC_FORMS_ROOT"] = ROOT
+        # a mutant that moves a reader backwards grows until the machine dies; capped, its allocation fails and it counts as caught
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        resource.setrlimit(resource.RLIMIT_AS, (RUST_MUTANT_MEMORY, hard))
         self.rust = Selected(os.path.join(ROOT, "rust"))
         self.rust.prepare()
         self.rust.compute()
@@ -358,9 +364,9 @@ class Executor:
         rust = os.path.join(ROOT, "rust")
         if self.stack == "unit-go":
             skips = any(re.search(p, item["test"]) for p in project.MAY_SKIP)
-            ok, detail = check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], project.GO_PACKAGE], cwd=project.go_dir(ROOT),
-                               want="--- SKIP: %s" % item["test"] if skips else "--- PASS: %s" % item["test"])
-            return ok, detail
+            wanted = tuple("--- %s: %s " % (state, item["test"]) for state in (("PASS", "SKIP") if skips else ("PASS",)))
+            return check(["go", "test", "-count=1", "-v", "-run", "^%s$" % item["test"], project.GO_PACKAGE], cwd=project.go_dir(ROOT),
+                         want=wanted)
         if self.stack == "unit-rust":
             target = ["--test", item["target"]] if item["target"] else ["--lib"]
             return check(["cargo", "test", "--locked", *target, "--", "--exact", item["test"]], cwd=rust, want="1 passed")

@@ -17,6 +17,8 @@ SCHEMA = "forms-mini/stack/1"
 MAX_RUNNERS = project.CONF["max_runners"]
 STACK_RUNNERS = project.CONF.get("stack_runners", {})   # a lower ceiling where getting ready costs more than it saves
 TARGET_SECONDS = 60
+# an object with more mutants is measured in parts: one item must not hold a runner while the others have nothing left
+MAX_ITEM_MUTANTS = dict({"go": 40, "rust": 8}, **project.CONF.get("max_item_mutants", {}))
 GO_SECONDS_PER_MUTANT, RUST_SECONDS_PER_MUTANT = 0.3, 1.5   # estimates; no measured history yet
 FUZZ_SECONDS = project.CONF.get("fuzz_seconds", 30)
 NIGHTLY_FUZZ_SECONDS = 600
@@ -148,8 +150,20 @@ def mutation(lang, mutants, objects, hit, changed_files, everything):
         if everything or owner in hit or (not holders and file in changed_files):
             groups.setdefault(owner, []).append(ident)
     where = {ident: "%s:%d" % (file, line) for ident, file, line in mutants}
-    return [{"id": k, "weight": len(v) * seconds, "mutants": sorted(v), "tests": reaching(lang, objects, k),
-             "where": {m: where[m] for m in v}} for k, v in groups.items()]
+    items = []
+    for k, v in groups.items():
+        tests = reaching(lang, objects, k)
+        items += [{"id": ident, "weight": len(part) * seconds, "mutants": part, "tests": tests, "where": {m: where[m] for m in part}}
+                  for ident, part in parts(k, sorted(v), MAX_ITEM_MUTANTS[lang])]
+    return items
+
+
+def parts(ident, mutants, most):
+    """[(item id, its mutants)]: the mutants of an object in as few parts of at most `most` as hold them, of even size."""
+    n = math.ceil(len(mutants) / most)
+    if n <= 1:
+        return [(ident, mutants)]
+    return [("%s [%d/%d]" % (ident, k + 1, n), mutants[k::n]) for k in range(n)]
 
 
 def reaching(lang, objects, ident):

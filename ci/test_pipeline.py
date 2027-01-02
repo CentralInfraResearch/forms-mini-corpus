@@ -211,6 +211,14 @@ class Dealing(unittest.TestCase):
 
 
 class Feeding(unittest.TestCase):
+    def test_a_large_object_is_measured_in_even_parts(self):
+        mutants = ["m%02d" % n for n in range(17)]
+        got = stacks.parts("go:p.f", mutants, 8)
+        self.assertEqual([i for i, _ in got], ["go:p.f [1/3]", "go:p.f [2/3]", "go:p.f [3/3]"])
+        self.assertEqual(sorted(m for _, p in got for m in p), mutants)
+        self.assertEqual([len(p) for _, p in got], [6, 6, 5])
+        self.assertEqual(stacks.parts("go:p.f", mutants[:8], 8), [("go:p.f", mutants[:8])])
+
     def test_small_items_are_grouped_until_the_threads_have_work(self):
         item = lambda n, k: {"id": str(n), "mutants": ["%s-%d" % (n, x) for x in range(k)]}
         parts = iter([[item(1, 2)], [item(2, 1)], [item(3, 9)], [item(4, 1)]])
